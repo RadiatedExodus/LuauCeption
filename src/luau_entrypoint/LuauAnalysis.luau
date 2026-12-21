@@ -83,10 +83,11 @@ function LuauAnalysis.Check(self: LuauAnalysis, fileName: string): string
     local namePtr = self.Helper.CreateString(fileName)
     local lenPtr  = self.WASM.malloc(4)
     local result  = self.WASM.luauception_analysis_frontend_check(self.Frontend, namePtr, lenPtr)
-    local length  = buffer.readi32(self.Memory, lenPtr)
+    local message = if result == 0 then "" else buffer.readstring(self.Memory, result, buffer.readi32(self.Memory, lenPtr))
+    self.WASM.free(result)
     self.WASM.free(lenPtr)
     self.WASM.free(namePtr)
-    return buffer.readstring(self.Memory, result, length)
+    return message
 end
 
 return {

@@ -1,5 +1,4 @@
 --!strict
-local SpiderRuntime  = require("./SpiderRuntime")
 local WasmModuleType = require("./WasmModuleType")
 
 return function(module: WasmModuleType.WasmModule)
@@ -34,9 +33,9 @@ return function(module: WasmModuleType.WasmModule)
 
     local function CreateVectorFloatArray(array: {number}): number
         local arrayPtr = functions.malloc(12)
-        SpiderRuntime.rt_store_f32(module.memory, arrayPtr,     array[1])
-        SpiderRuntime.rt_store_f32(module.memory, arrayPtr + 4, array[2])
-        SpiderRuntime.rt_store_f32(module.memory, arrayPtr + 8, array[3])
+        buffer.writef32(memory, arrayPtr,     array[1])
+        buffer.writef32(memory, arrayPtr + 4, array[2])
+        buffer.writef32(memory, arrayPtr + 8, array[3])
         return arrayPtr
     end
 
@@ -87,9 +86,9 @@ return function(module: WasmModuleType.WasmModule)
 
     local function ReadVectorFloatArray(arrayPtr: number): {number}
         return {
-            SpiderRuntime.rt_load_f32(module.memory, arrayPtr),
-            SpiderRuntime.rt_load_f32(module.memory, arrayPtr + 4),
-            SpiderRuntime.rt_load_f32(module.memory, arrayPtr + 8),
+            buffer.readf32(memory, arrayPtr),
+            buffer.readf32(memory, arrayPtr + 4),
+            buffer.readf32(memory, arrayPtr + 8),
         }
     end
 

@@ -7,8 +7,10 @@ local LuaGCOp = table.freeze({
     LUA_GCCOUNT = 3,
     LUA_GCCOUNTB = 4,
     LUA_GCISRUNNING = 5,
-    LUA_GCSETGOAL = 6,
-    LUA_GCSETSTEPMUL = 7,
-    LUA_GCSETSTEPSIZE = 8,
+    LUA_GCSTEP = 6,
+    LUA_GCSETGOAL = 7,
+    LUA_GCSETSTEPMUL = 8,
+    LUA_GCSETSTEPSIZE = 9,
+    LUA_GCISPAUSED = 10,
 })
 return LuaGCOp

@@ -9,6 +9,7 @@ local LuaLibraryName = table.freeze({
     LUA_UTF8LIBNAME       = "utf8",
     LUA_MATHLIBNAME       = "math",
     LUA_DBLIBNAME         = "debug",
+    LUA_CLASSLIBNAME      = "class",
     LUA_VECLIBNAME        = "vector",
 })
 return LuaLibraryName

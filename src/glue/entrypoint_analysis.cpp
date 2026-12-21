@@ -6,8 +6,7 @@
 #include "config_resolver.h"
 
 LUAUCEPTION_API Luau::Frontend* luauception_analysis_frontend_create(VirtualFileResolver* fileResolver, VirtualConfigResolver* configResolver) {
-    Luau::FrontendOptions options;
-    return new Luau::Frontend(fileResolver, configResolver, options);
+    return new Luau::Frontend(Luau::SolverMode::Old, fileResolver, configResolver);
 }
 
 LUAUCEPTION_API void luauception_analysis_frontend_free(Luau::Frontend* frontend) {

@@ -24,7 +24,7 @@ export type Pointer = number
 --// luau types
 export type LuaCFunction       = (LuauVM) -> (number)
 export type LuaContinuation    = (LuauVM, number) -> (number)
-export type LuaDestructor      = (LuauVM, number) -> (number)
+export type LuaDestructor      = (LuauVM, Pointer) -> ()
 export type LuaAlloc           = (Pointer, Pointer, number, number) -> (Pointer)
 export type LuaHook            = (LuauVM, Pointer) -> ()
 export type LuaCoverage        = (Pointer, Pointer, number, number, Pointer, number) -> ()
@@ -183,10 +183,6 @@ function LuauVM.IsString(self: LuauVM, idx: number): boolean
     return self.WASM.lua_isstring(self.State, idx) == 1
 end
 
-function LuauVM.IsInteger64(self: LuauVM, idx: number): boolean
-    return self.WASM.lua_isinteger64(self.State, idx) == 1
-end
-
 function LuauVM.IsCFunction(self: LuauVM, idx: number): boolean
     return self.WASM.lua_iscfunction(self.State, idx) == 1
 end
@@ -251,15 +247,6 @@ end
 
 function LuauVM.ToBoolean(self: LuauVM, idx: number): boolean
     return (self.WASM.lua_toboolean(self.State, idx) == 1)
-end
-
-function LuauVM.ToInteger64(self: LuauVM, idx: number): (boolean, number)
-    local isIntegerPtr = self.WASM.malloc(4)
-    local resultRaw    = self.WASM.lua_tointeger64(self.State, idx, isIntegerPtr)
-    local convertOk    = buffer.readi32(self.Memory, isIntegerPtr) == 1
-    local result, _    = SpiderRuntime.from_bits_i64(SpiderRuntime.rt_load_i64(self.WASM.memory, resultRaw))
-    self.WASM.free(isIntegerPtr)
-    return convertOk, result
 end
 
 function LuauVM.ToLString(self: LuauVM, idx: number): string
@@ -393,11 +380,6 @@ function LuauVM.PushInteger(self: LuauVM, n: number)
     return
 end
 
-function LuauVM.PushInteger64(self: LuauVM, n: number)
-    self.WASM.lua_pushinteger64(self.State, SpiderRuntime.into_bits_i64(n, 0))
-    return
-end
-
 function LuauVM.PushUnsigned(self: LuauVM, n: number)
     self.WASM.lua_pushunsigned(self.State, n)
     return
@@ -469,10 +451,8 @@ function LuauVM.NewUserdataTaggedWithMetatable(self: LuauVM, sz: number, tag: nu
     return result
 end
 
-function LuauVM.NewUserdataWithDestructor(self: LuauVM, sz: number, dtor: (Pointer) -> ()): Pointer
-    local dtorIdx = self.IndirectFunctions:GetOrInsertFunction(dtor)
-    local result = self.WASM.lua_newuserdatadtor(self.State, sz, dtorIdx)
-    return result
+function LuauVM.NewUserdataWithDestructor(self: LuauVM, sz: number, dtor: LuaDestructor): Pointer
+    return self.WASM.lua_newuserdatadtor(self.State, sz, self.IndirectFunctions:GetOrInsertWrappedFunction(function(_, ptr) dtor(self, ptr) end, dtor))
 end
 
 function LuauVM.NewBuffer(self: LuauVM, sz: number): Pointer
@@ -694,7 +674,7 @@ function LuauVM.SetUserdataTag(self: LuauVM, idx: number, tag: number)
 end
 
 function LuauVM.SetUserdataDestructor(self: LuauVM, tag: number, dtor: LuaDestructor | number)
-    local dtIdx = if (typeof(dtor) == "number") then dtor else self.IndirectFunctions:GetOrInsertWrappedFunction(function(_, ptr) return dtor(self, ptr) end, dtor)
+    local dtIdx = if (typeof(dtor) == "number") then dtor else getDestructorIndex(self, dtor)
     self.WASM.lua_setuserdatadtor(self.State, tag, dtIdx)
     return
 end
@@ -751,9 +731,9 @@ function LuauVM.Ref(self: LuauVM, idx: number): number
     return self.WASM.lua_ref(self.State, idx)
 end
 
-function LuauVM.Unref(self: LuauVM, ref: number)
-    self.WASM.lua_unref(self.State, ref)
-    return
+function LuauVM.Unref(self: LuauVM, ref: number): number
+    local result = self.WASM.lua_unref(self.State, ref)
+    return if result == 0xffffffff then LuaReferenceMacro.LUA_NOREF else result
 end
 
 --// Debug API
@@ -893,8 +873,12 @@ function LuauVM.IsTypeBoolean(self: LuauVM, n: number): boolean
     return (self:Type(n) == LuaTypes.LUA_TBOOLEAN)
 end
 
-function LuauVM.IsTypeInteger64(self: LuauVM, n: number): boolean
-    return (self:Type(n) == LuaTypes.LUA_TINTEGER)
+function LuauVM.IsTypeClass(self: LuauVM, n: number): boolean
+    return (self:Type(n) == LuaTypes.LUA_TCLASS)
+end
+
+function LuauVM.IsTypeObject(self: LuauVM, n: number): boolean
+    return (self:Type(n) == LuaTypes.LUA_TOBJECT)
 end
 
 function LuauVM.IsTypeVector(self: LuauVM, n: number): boolean
@@ -1044,18 +1028,8 @@ function LuauVM.LCheckInteger(self: LuauVM, numArg: number): number
     return self.WASM.luaL_checkinteger(self.State, numArg)
 end
 
-function LuauVM.LCheckInteger64(self: LuauVM, numArg: number): number
-    local result, _ = SpiderRuntime.from_bits_i64(self.WASM.luaL_checkinteger64(self.State, numArg))
-    return result
-end
-
 function LuauVM.LOptionalInteger(self: LuauVM, nArg: number, def: number): number
     return self.WASM.luaL_optinteger(self.State, nArg, def)
-end
-
-function LuauVM.LOptionalInteger64(self: LuauVM, nArg: number, def: number): number
-    local result, _ = SpiderRuntime.from_bits_i64(self.WASM.luaL_checkinteger64(self.State, nArg, SpiderRuntime.into_bits_i64(def, 0)))
-    return result
 end
 
 function LuauVM.LCheckUnsigned(self: LuauVM, numArg: number): number
@@ -1158,8 +1132,12 @@ function LuauVM.LTypeName(self: LuauVM, idx: number): string
     return buffer.readstring(self.Memory, result, length)
 end
 
-function LuauVM.LCallYieldable(self: LuauVM, nArgs: number, nResults: number): number
-    return self.WASM.luaL_callyieldable(self.State, nArgs, nResults)
+function LuauVM.CallYieldable(self: LuauVM, nArgs: number, nResults: number): number
+    return self.WASM.lua_callyieldable(self.State, nArgs, nResults)
+end
+
+function LuauVM.ProtectedCallYieldable(self: LuauVM, nArgs: number, nResults: number, errFunc: number): number
+    return self.WASM.lua_pcallyieldable(self.State, nArgs, nResults, errFunc)
 end
 
 function LuauVM.LTraceback(self: LuauVM, L1: LuauVM, msg: string, level: number)
@@ -1179,7 +1157,7 @@ function LuauVM.LBufferInitSize(self: LuauVM, B: Pointer, size: number): Pointer
 end
 
 function LuauVM.LBufferPrepareSize(self: LuauVM, B: Pointer, size: number): Pointer
-    return self.WASM.luaL_preparebuffsize(B, size)
+    return self.WASM.luaL_prepbuffsize(B, size)
 end
 
 function LuauVM.LBufferAddLString(self: LuauVM, B: Pointer, s: string)
@@ -1264,8 +1242,8 @@ function LuauVM.OpenVector(self: LuauVM)
     return
 end
 
-function LuauVM.OpenInteger(self: LuauVM)
-    self.WASM.luaopen_integer(self.State)
+function LuauVM.OpenClass(self: LuauVM)
+    self.WASM.luaopen_class(self.State)
     return
 end
 

@@ -25,12 +25,7 @@ end
 --// Spider
 --// TODO: Runtime dumper function (runtime dump option not on stable branch yet!)
 local function RunSpider(wasmFile: string): string
-    local result = process.exec("spider-cli", {
-        "--optimize",
-        "--source", "web-assembly",
-        "--target", "luau",
-        wasmFile
-    })
+    local result = process.exec("spider-cli", {"compile", "-O2", wasmFile})
     assert(result.ok, `spider failed to transpile webassembly module:\n{result.stderr}`)
     return result.stdout
 end
@@ -80,7 +75,7 @@ local function ProcessModule(type: "compiler" | "vm" | "analysis", path: string)
     table.insert(transpiledModuleStrings, `--// Luau {LUAU_GIT_TAG} ({LUAU_GIT_COMMIT})`)
     table.insert(transpiledModuleStrings, "")
     table.insert(transpiledModuleStrings, RunSpider(path))
-    table.insert(transpiledModuleStrings, "return module")
+    table.insert(transpiledModuleStrings, 'return require("../Support/SpiderModule")(module, rt_import_map, rt_export_map)')
     return table.concat(transpiledModuleStrings, "\n")
 end
 

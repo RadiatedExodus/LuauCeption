@@ -34,6 +34,23 @@ return function(module: WasmModuleType.WasmModule, helper: HelperTable)
         return 0
     end
 
+    local function fd_close(fd: number): number
+        local file = fd_files[fd]
+        if not file then return 8 end
+        if #file > 0 then print(table.concat(file)) end
+        fd_files[fd] = nil
+        return 0
+    end
+    
+    local function fd_read(): number
+        return 8
+    end
+
+    local function fd_seek(fd: number): number
+        --// SPIPE = 70, BADF = 8
+        return if fd_files[fd] then 70 else 8
+    end
+
     local function fd_write(fd: number, list: number, count: number, retPtr: number): number
         local file = fd_files[fd]
         if not file then return 8 end
@@ -228,6 +245,9 @@ return function(module: WasmModuleType.WasmModule, helper: HelperTable)
     end
 
     return {
+        fd_close   = fd_close,
+        fd_read    = fd_read,
+        fd_seek    = fd_seek,
         fd_flush   = fd_flush,
         fd_write   = fd_write,
         _mmap_js   = _mmap_js,

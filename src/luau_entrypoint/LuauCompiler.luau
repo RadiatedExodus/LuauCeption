@@ -16,6 +16,7 @@ export type LuauCompileOptions = {
     VectorLibName:        string?,
     VectorLibConstructor: string?,
     VectorType:           string?,
+    VectorPrecision:      number?,
 
     MutableGlobals:   { string }?,
     UserdataTypes:    { string }?,
@@ -28,10 +29,11 @@ export type LuauCompileOptions = {
 }
 
 export type LuauCompiler = typeof(setmetatable({} :: {
-    WASM:        WasmModule.WasmModule,
-    Memory:      buffer,
-    ImportTable: {[string]: (...any) -> (...any)},
-    Helper:      typeof(HelperInit(nil :: any)),
+    ConstantStrings: { number },
+    WASM:            WasmModule.WasmModule,
+    Memory:          buffer,
+    ImportTable:     {[string]: (...any) -> (...any)},
+    Helper:          typeof(HelperInit(nil :: any)),
 }, LuauCompiler))
 
 function LuauCompiler.Compile(self: LuauCompiler, source: string, options: LuauCompileOptions | number | nil): string
@@ -50,6 +52,11 @@ function LuauCompiler.Compile(self: LuauCompiler, source: string, options: LuauC
     local bytecodeSize = buffer.readi32(self.Memory, bcsPtr)
     local bytecode     = buffer.readstring(self.Memory, bcPtr, bytecodeSize)
     
+    for _, ptr in self.ConstantStrings do
+        self.WASM.free(ptr)
+    end
+    table.clear(self.ConstantStrings)
+    
     self.WASM.free(srcPtr)
     self.WASM.free(bcsPtr)
     self.WASM.free(bcPtr)
@@ -58,7 +65,7 @@ function LuauCompiler.Compile(self: LuauCompiler, source: string, options: LuauC
 end
 
 function LuauCompiler.ConstructCompileOptions(self: LuauCompiler, options: LuauCompileOptions): (number, () -> ())
-    local ptr   = self.WASM.malloc(52)
+    local ptr   = self.WASM.malloc(56)
     local freed = false
 
     local vlnPtr = if (options.VectorLibName) then        self.Helper.CreateString(options.VectorLibName)        else 0
@@ -78,23 +85,25 @@ function LuauCompiler.ConstructCompileOptions(self: LuauCompiler, options: LuauC
     buffer.writei32(self.Memory, ptr + 16, vlnPtr)                                     --// const char* vectorLib
     buffer.writei32(self.Memory, ptr + 20, vlcPtr)                                     --// const char* vectorCtor
     buffer.writei32(self.Memory, ptr + 24, vtPtr)                                      --// const char* vectorType
-    buffer.writei32(self.Memory, ptr + 28, mgPtr)                                      --// const char* const* mutableGlobals
-    buffer.writei32(self.Memory, ptr + 32, utPtr)                                      --// const char* const* userdataTypes
-    buffer.writei32(self.Memory, ptr + 36, lwkmPtr)                                    --// const char* const* librariesWithKnownMembers
-    buffer.writei32(self.Memory, ptr + 40, options.LibraryMemberTypeCallback     or 0) --// lua_LibraryMemberTypeCallback libraryMemberTypeCb
-    buffer.writei32(self.Memory, ptr + 44, options.LibraryMemberConstantCallback or 0) --// lua_LibraryMemberConstantCallback libraryMemberConstantCb
-    buffer.writei32(self.Memory, ptr + 48, dbPtr)                                      --// const char* const* disabledBuiltins
+    buffer.writei32(self.Memory, ptr + 28, options.VectorPrecision   or 0)             --// int vectorPrecision
+    buffer.writei32(self.Memory, ptr + 32, mgPtr)                                      --// const char* const* mutableGlobals
+    buffer.writei32(self.Memory, ptr + 36, utPtr)                                      --// const char* const* userdataTypes
+    buffer.writei32(self.Memory, ptr + 40, lwkmPtr)                                    --// const char* const* librariesWithKnownMembers
+    buffer.writei32(self.Memory, ptr + 44, options.LibraryMemberTypeCallback     or 0) --// lua_LibraryMemberTypeCallback libraryMemberTypeCb
+    buffer.writei32(self.Memory, ptr + 48, options.LibraryMemberConstantCallback or 0) --// lua_LibraryMemberConstantCallback libraryMemberConstantCb
+    buffer.writei32(self.Memory, ptr + 52, dbPtr)                                      --// const char* const* disabledBuiltins
 
     local function freeCompileOptions()
         assert(not freed, "compile options already freed")
+        freed = true
         self.WASM.free(ptr)
         self.WASM.free(vlnPtr)
         self.WASM.free(vlcPtr)
         self.WASM.free(vtPtr)
-        self.WASM.free(mgPtr)
-        self.WASM.free(utPtr)
-        self.WASM.free(lwkmPtr)
-        self.WASM.free(dbPtr)
+        if mgPtr ~= 0 then self.Helper.FreeStringArray(mgPtr) end
+        if utPtr ~= 0 then self.Helper.FreeStringArray(utPtr) end
+        if lwkmPtr ~= 0 then self.Helper.FreeStringArray(lwkmPtr) end
+        if dbPtr ~= 0 then self.Helper.FreeStringArray(dbPtr) end
         return
     end
 
@@ -112,42 +121,24 @@ function LuauCompiler.SetCompileConstantBoolean(self: LuauCompiler, constant: nu
 end
 
 function LuauCompiler.SetCompileConstantNumber(self: LuauCompiler, constant: number, n: number)
-    local nPtr = self.WASM.malloc(8)
-    buffer.writef64(self.Memory, nPtr, n)
-    self.WASM.luau_set_compile_constant_number(constant, nPtr)
-    self.WASM.free(nPtr)
-    return
-end
-
-function LuauCompiler.SetCompileConstantInteger64(self: LuauCompiler, constant: number, l: number)
-    local lPtr = self.WASM.malloc(8)
-    SpiderRuntime.rt_store_i64(self.WASM.memory, lPtr, l)
-    self.WASM.luau_set_compile_constant_integer64(constant, lPtr)
-    self.WASM.free(lPtr)
+    self.WASM.luau_set_compile_constant_number(constant, n)
     return
 end
 
 function LuauCompiler.SetCompileConstantVector(self: LuauCompiler, constant: number, x: number, y: number, z: number, w: number)
-    local xPtr = self.WASM.malloc(4)
-    local yPtr = self.WASM.malloc(4)
-    local zPtr = self.WASM.malloc(4)
-    local wPtr = self.WASM.malloc(4)
-    buffer.writef32(self.Memory, xPtr, x)
-    buffer.writef32(self.Memory, yPtr, y)
-    buffer.writef32(self.Memory, zPtr, z)
-    buffer.writef32(self.Memory, wPtr, w)
-    self.WASM.luau_set_compile_constant_vector(constant, xPtr, yPtr, zPtr, wPtr)
-    self.WASM.free(xPtr)
-    self.WASM.free(yPtr)
-    self.WASM.free(zPtr)
-    self.WASM.free(wPtr)
+    self.WASM.luau_set_compile_constant_vector(constant, SpiderRuntime.into_bits_f32(x), SpiderRuntime.into_bits_f32(y), SpiderRuntime.into_bits_f32(z), SpiderRuntime.into_bits_f32(w))
+    return
+end
+
+function LuauCompiler.SetCompileConstantVectord(self: LuauCompiler, constant: number, x: number, y: number, z: number, w: number)
+    self.WASM.luau_set_compile_constant_vectord(constant, x, y, z, w)
     return
 end
 
 function LuauCompiler.SetCompileConstantString(self: LuauCompiler, constant: number, s: string)
     local sPtr = self.Helper.CreateString(s)
-    self.WASM.luau_set_compile_constant_integer64(constant, sPtr, #s)
-    self.WASM.free(sPtr)
+    table.insert(self.ConstantStrings, sPtr)
+    self.WASM.luau_set_compile_constant_string(constant, sPtr, #s)
     return
 end
 
@@ -168,6 +159,7 @@ return {
         importTable  = ImportTableInit(module, helper)
 
         return setmetatable({
+            ConstantStrings = {},
             WASM        = module,
             Memory      = module.memory[1],
             ImportTable = importTable,
