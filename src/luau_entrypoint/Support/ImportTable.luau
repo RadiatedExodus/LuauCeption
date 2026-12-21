@@ -3,14 +3,24 @@ local ExceptionInfo  = require("./ExceptionInfo")
 local SpiderRuntime  = require("./SpiderRuntime")
 local WasmModuleType = require("./WasmModuleType")
 
-type HelperTable = typeof(require("./Helper")(nil :: any))
+local HelperInit = require("./Helper")
 
-return function(module: WasmModuleType.WasmModule, helper: HelperTable)
-    local ljmp_sign = helper.LJMPThrowObject
-    local memory    = module.memory[1]                 :: buffer
-    local functions = module                           :: WasmModuleType.WasmModule
-    --// local ift       = module.__indirect_function_table :: {[number]: (...any) -> (...any)}
-    local task      = helper.GetTaskLibrary()
+return function(init: WasmModuleType.Init)
+    local module: WasmModuleType.WasmModule
+    local memory: buffer
+    local helper: typeof(HelperInit(nil :: any))
+    local task: typeof(helper.GetTaskLibrary())
+    local ljmp_sign = newproxy(false)
+
+    local function invoke_vii(_, index: number, ...)
+        local stackPtr = helper.WasmClosureCall(module.emscripten_stack_get_current)
+        local closure = module.__indirect_function_table[index]
+        local ok, err = pcall(helper.WasmClosureCall, closure, ...)
+        if ok then return end
+        helper.WasmClosureCall(module._emscripten_stack_restore, stackPtr)
+        if err ~= ljmp_sign then error(err, 0) end
+        helper.WasmClosureCall(module.setThrew, 1, 0)
+    end
 
     local fd_files           = { {}, {} } :: { { string } }
     local timers             = {}         :: { { thread: thread, timeoutMs: number } }
@@ -34,7 +44,7 @@ return function(module: WasmModuleType.WasmModule, helper: HelperTable)
         return 0
     end
 
-    local function fd_close(fd: number): number
+    local function fd_close(_, fd: number): number
         local file = fd_files[fd]
         if not file then return 8 end
         if #file > 0 then print(table.concat(file)) end
@@ -42,16 +52,16 @@ return function(module: WasmModuleType.WasmModule, helper: HelperTable)
         return 0
     end
     
-    local function fd_read(): number
+    local function fd_read(_): number
         return 8
     end
 
-    local function fd_seek(fd: number): number
+    local function fd_seek(_, fd: number): number
         --// SPIPE = 70, BADF = 8
         return if fd_files[fd] then 70 else 8
     end
 
-    local function fd_write(fd: number, list: number, count: number, retPtr: number): number
+    local function fd_write(_, fd: number, list: number, count: number, retPtr: number): number
         local file = fd_files[fd]
         if not file then return 8 end
         local total = 0
@@ -67,25 +77,25 @@ return function(module: WasmModuleType.WasmModule, helper: HelperTable)
         return 0
     end
 
-    local function _mmap_js(len: number, prot: number, flags: number, fd: number, offset: number, allocated: number, addr: number): number
+    local function _mmap_js(_, len: number, prot: number, flags: number, fd: number, offset: number, allocated: number, addr: number): number
         return -52
     end
 
-    local function _munmap_js(addr: number, len: number, prot: number, flags: number, fd: number, offset: number): number
+    local function _munmap_js(_, addr: number, len: number, prot: number, flags: number, fd: number, offset: number): number
         return 0
     end
 
-    local function __cxa_throw(ptr: number, type: number, destructor: number): never
+    local function __cxa_throw(_, ptr: number, type: number, destructor: number): never
         local info = ExceptionInfo.new(memory, ptr)
         info:Initialize(type, destructor)
-        error(`exception occured in c: {info:GetUndecoratedName(functions.strlen)} ({ptr})`, 0)
+        error(`exception occured in c: {info:GetUndecoratedName(helper.ReadString)} ({ptr})`, 0)
     end
 
-    local function _abort_js(reason: any): never
+    local function _abort_js(_, reason: any): never
         error(`Aborted({reason})`, 0)
     end
 
-    local function proc_exit(code: number): never
+    local function proc_exit(_, code: number): never
         exitStatus = code
         if (not (noExitRt or rtKeepaliveCounter > 0)) then
             aborted = true
@@ -93,29 +103,29 @@ return function(module: WasmModuleType.WasmModule, helper: HelperTable)
         error(`ExitStatus: Program exited with code ${code}`, 0)
     end
 
-    local function _emscripten_throw_longjmp(): never
+    local function _emscripten_throw_longjmp(_): never
         return error(ljmp_sign, 0)
     end
 
-    local function _emscripten_runtime_keepalive_clear(): number
+    local function _emscripten_runtime_keepalive_clear(_): number
         noExitRt           = false
         rtKeepaliveCounter = 0
         return 0
     end
 
-    local function emscripten_resize_heap(_requestedSize: number)
+    local function emscripten_resize_heap(_, _requestedSize: number)
         error("OOM", 0)
     end
 
-    local function emscripten_get_now(): number
+    local function emscripten_get_now(_): number
         return os.clock() - startClock
     end
 
-    local function emscripten_date_now(): number
-        return nowTime + emscripten_get_now() * 1000
+    local function emscripten_date_now(_): number
+        return nowTime + emscripten_get_now(nil) * 1000
     end
 
-    local function _setitimer_js(which: number, timeoutMs: number): number | never
+    local function _setitimer_js(_, which: number, timeoutMs: number): number | never
         if (not task) then
             print("program is using _setitimer_js but task library not found, timers will NOT work.")
             return 0
@@ -137,11 +147,11 @@ return function(module: WasmModuleType.WasmModule, helper: HelperTable)
             end
 
             local success, result = pcall(function()
-                functions._emscripten_timeout(which, os.clock())
+                helper.WasmClosureCall(module._emscripten_timeout, which, os.clock())
                 if (noExitRt or rtKeepaliveCounter > 0) then return nil end
 
                 --// dear luau, where is my (boolean, string?) ????????????????????????
-                local exitOk: boolean, exitResult: string = (pcall :: any)(proc_exit, exitStatus :: number)
+                local exitOk: boolean, exitResult: string = (pcall :: any)(proc_exit, nil, exitStatus :: number)
                 if exitOk then return nil end
 
                 if (string.match(exitResult, "ExitStatus:") ~= nil) or (exitResult == "unwind") then
@@ -163,8 +173,8 @@ return function(module: WasmModuleType.WasmModule, helper: HelperTable)
         return 0
     end
 
-    local function _localtime_js(time: number, tmPtr: number): number
-        time = SpiderRuntime.from_bits_i64(time)
+    local function _localtime_js(_, time: number, tmPtr: number): number
+        time = SpiderRuntime.rt_convert_s64_to_f64(time)
         local now = os.time()
         local localData = os.date("*t", time)
         local gmtOffset = os.difftime(now, os.time(os.date("!*t", time)))
@@ -184,8 +194,8 @@ return function(module: WasmModuleType.WasmModule, helper: HelperTable)
         return 0
     end
 
-    local function _gmtime_js(time: number, tmPtr: number): number
-        time = SpiderRuntime.from_bits_i64(time)
+    local function _gmtime_js(_, time: number, tmPtr: number): number
+        time = SpiderRuntime.rt_convert_s64_to_f64(time)
         local now = os.time()
         local utcData = os.date("!*t", time)
         local gmtOffset = os.difftime(now, os.time(utcData))
@@ -205,7 +215,7 @@ return function(module: WasmModuleType.WasmModule, helper: HelperTable)
         return 0
     end
 
-    local function _tzset_js(timezone: number, daylight: number, stdName: number, dstName: number): number
+    local function _tzset_js(_, timezone: number, daylight: number, stdName: number, dstName: number): number
         local currentYear       = os.date("*t").year
         local winter            = os.time({ year = currentYear, month = 1, day = 1, hour = 0, min = 0, sec = 0 })
         local summer            = os.time({ year = currentYear, month = 7, day = 1, hour = 0, min = 0, sec = 0 })
@@ -229,44 +239,50 @@ return function(module: WasmModuleType.WasmModule, helper: HelperTable)
         return 0
     end
 
-    local function clock_time_get(clkId: number, ignoredPrecision: boolean, pTime: number): number
+    local function clock_time_get(_, clkId: number, ignoredPrecision: boolean, pTime: number): number
         if (not (clkId >= 0 and clkId <= 3)) then return 28 end
 
         local now: number
         if (clkId == 0) then
-            now = emscripten_date_now()
+            now = emscripten_date_now(nil)
         else
-            now = emscripten_get_now()
+            now = emscripten_get_now(nil)
         end
 
-        local nsec = SpiderRuntime.from_bits_i64(math.round(now * 1000 * 1000))
-        SpiderRuntime.rt_store_i64(module.memory, pTime + 0, nsec)
+        local nsec = SpiderRuntime.rt_truncate_f64_to_u64(math.round(now * 1000 * 1000))
+        SpiderRuntime.rt_store_i64(memory, pTime, nsec)
         return 0
     end
 
-    return {
-        fd_close   = fd_close,
-        fd_read    = fd_read,
-        fd_seek    = fd_seek,
-        fd_flush   = fd_flush,
-        fd_write   = fd_write,
-        _mmap_js   = _mmap_js,
-        _munmap_js = _munmap_js,
+    local imports: WasmModuleType.Imports = {
+        invoke_vii = { invoke_vii },
+        fd_close   = { fd_close },
+        fd_read    = { fd_read },
+        fd_seek    = { fd_seek },
+        fd_write   = { fd_write },
+        _mmap_js   = { _mmap_js },
+        _munmap_js = { _munmap_js },
 
-        __cxa_throw = __cxa_throw,
-        _abort_js   = _abort_js,
-        proc_exit   = proc_exit,
+        __cxa_throw = { __cxa_throw },
+        _abort_js   = { _abort_js },
+        proc_exit   = { proc_exit },
 
-        _emscripten_throw_longjmp           = _emscripten_throw_longjmp,
-        _emscripten_runtime_keepalive_clear = _emscripten_runtime_keepalive_clear,
-        emscripten_resize_heap              = emscripten_resize_heap,
-        emscripten_get_now                  = emscripten_get_now,
-        emscripten_date_now                 = emscripten_date_now,
+        _emscripten_throw_longjmp           = { _emscripten_throw_longjmp },
+        _emscripten_runtime_keepalive_clear = { _emscripten_runtime_keepalive_clear },
+        emscripten_resize_heap              = { emscripten_resize_heap },
+        emscripten_get_now                  = { emscripten_get_now },
+        emscripten_date_now                 = { emscripten_date_now },
 
-        _setitimer_js  = _setitimer_js,
-        _localtime_js  = _localtime_js,
-        _gmtime_js     = _gmtime_js,
-        _tzset_js      = _tzset_js,
-        clock_time_get = clock_time_get,
+        _setitimer_js  = { _setitimer_js },
+        _localtime_js  = { _localtime_js },
+        _gmtime_js     = { _gmtime_js },
+        _tzset_js      = { _tzset_js },
+        clock_time_get = { clock_time_get },
     }
+
+    module = init(imports)
+    memory = (module.memory[1] :: {buffer})[1]
+    helper = HelperInit(module)
+    task = helper.GetTaskLibrary()
+    return module, helper, imports
 end

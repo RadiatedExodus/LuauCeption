@@ -1,12 +1,14 @@
-export type WasmModule = {
-    __indirect_function_table: { maximum: number, minimum: number, [number]: (...any) -> (...any) },
-    memory:                    { maximum: number, [number]: buffer },
-    [string]:                  (...any) -> (...any),
+--!strict
 
-    --// guranteed to exist functions
-    malloc: (number) -> (number),
-    free:   (number) -> (),
-    strlen: (number) -> (number),
+export type Closure = { any }
+export type Imports = { [string]: Closure }
+export type FunctionTable = { minimum: number, maximum: number, [number]: Closure }
+export type Memory = { { buffer } | { number } | number } -- { { buffer }, { currentSize }, maximumSize }
+export type WasmModule = {
+    __indirect_function_table: FunctionTable,
+    memory: Memory,
+    [string]: Closure,
 }
+export type Init = (Imports) -> WasmModule
 
 return true

@@ -59,9 +59,9 @@ function ExceptionInfo.GetAdjustedPtr(self: ExceptionInfo): number
     return buffer.readu32(self.Memory, bit32.rshift(self.Pointer + 16, 2))
 end
 
-function ExceptionInfo.GetUndecoratedName(self: ExceptionInfo, strlen: (number) -> (number)): string
+function ExceptionInfo.GetUndecoratedName(self: ExceptionInfo, readString: (number) -> string): string
     local namePtr = buffer.readi32(self.Memory, self:GetType() + 4)
-    return buffer.readstring(self.Memory, namePtr, strlen(namePtr))
+    return readString(namePtr)
 end
 
 return {

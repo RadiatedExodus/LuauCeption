@@ -2,6 +2,7 @@
 local WasmModule      = require("./Support/WasmModuleType")
 local HelperInit      = require("./Support/Helper")
 local ImportTableInit = require("./Support/ImportTable")
+local IFTHelper       = require("./Support/IFTHelper")
 local SpiderRuntime   = require("./Support/SpiderRuntime")
 
 local LuauCompiler = {}
@@ -29,16 +30,17 @@ export type LuauCompileOptions = {
 }
 
 export type LuauCompiler = typeof(setmetatable({} :: {
+    IndirectFunctions: IFTHelper.IFTHelper,
     ConstantStrings: { number },
     WASM:            WasmModule.WasmModule,
     Memory:          buffer,
-    ImportTable:     {[string]: (...any) -> (...any)},
+    ImportTable:     WasmModule.Imports,
     Helper:          typeof(HelperInit(nil :: any)),
 }, LuauCompiler))
 
 function LuauCompiler.Compile(self: LuauCompiler, source: string, options: LuauCompileOptions | number | nil): string
     local srcPtr = self.Helper.CreateString(source)
-    local bcsPtr = self.WASM.malloc(8)
+    local bcsPtr = self.Helper.WasmClosureCall(self.WASM.malloc, 8)
     
     local compileOptsPtr: number?
     local freeCompOpts:   () -> ()
@@ -48,24 +50,24 @@ function LuauCompiler.Compile(self: LuauCompiler, source: string, options: LuauC
         compileOptsPtr = options
     end
 
-    local bcPtr        = self.WASM.luau_compile(srcPtr, #source, compileOptsPtr or 0, bcsPtr)
+    local bcPtr        = self.Helper.WasmClosureCall(self.WASM.luau_compile, srcPtr, #source, compileOptsPtr or 0, bcsPtr)
     local bytecodeSize = buffer.readi32(self.Memory, bcsPtr)
     local bytecode     = buffer.readstring(self.Memory, bcPtr, bytecodeSize)
     
     for _, ptr in self.ConstantStrings do
-        self.WASM.free(ptr)
+        self.Helper.WasmClosureCall(self.WASM.free, ptr)
     end
     table.clear(self.ConstantStrings)
     
-    self.WASM.free(srcPtr)
-    self.WASM.free(bcsPtr)
-    self.WASM.free(bcPtr)
+    self.Helper.WasmClosureCall(self.WASM.free, srcPtr)
+    self.Helper.WasmClosureCall(self.WASM.free, bcsPtr)
+    self.Helper.WasmClosureCall(self.WASM.free, bcPtr)
     if (freeCompOpts) then freeCompOpts() end
     return bytecode
 end
 
 function LuauCompiler.ConstructCompileOptions(self: LuauCompiler, options: LuauCompileOptions): (number, () -> ())
-    local ptr   = self.WASM.malloc(56)
+    local ptr   = self.Helper.WasmClosureCall(self.WASM.malloc, 56)
     local freed = false
 
     local vlnPtr = if (options.VectorLibName) then        self.Helper.CreateString(options.VectorLibName)        else 0
@@ -96,10 +98,10 @@ function LuauCompiler.ConstructCompileOptions(self: LuauCompiler, options: LuauC
     local function freeCompileOptions()
         assert(not freed, "compile options already freed")
         freed = true
-        self.WASM.free(ptr)
-        self.WASM.free(vlnPtr)
-        self.WASM.free(vlcPtr)
-        self.WASM.free(vtPtr)
+        self.Helper.WasmClosureCall(self.WASM.free, ptr)
+        self.Helper.WasmClosureCall(self.WASM.free, vlnPtr)
+        self.Helper.WasmClosureCall(self.WASM.free, vlcPtr)
+        self.Helper.WasmClosureCall(self.WASM.free, vtPtr)
         if mgPtr ~= 0 then self.Helper.FreeStringArray(mgPtr) end
         if utPtr ~= 0 then self.Helper.FreeStringArray(utPtr) end
         if lwkmPtr ~= 0 then self.Helper.FreeStringArray(lwkmPtr) end
@@ -111,59 +113,51 @@ function LuauCompiler.ConstructCompileOptions(self: LuauCompiler, options: LuauC
 end
 
 function LuauCompiler.SetCompileConstantNil(self: LuauCompiler, constant: number)
-    self.WASM.luau_set_compile_constant_nil(constant)
+    self.Helper.WasmClosureCall(self.WASM.luau_set_compile_constant_nil, constant)
     return
 end
 
 function LuauCompiler.SetCompileConstantBoolean(self: LuauCompiler, constant: number, b: boolean)
-    self.WASM.luau_set_compile_constant_boolean(constant, b)
+    self.Helper.WasmClosureCall(self.WASM.luau_set_compile_constant_boolean, constant, if b then 1 else 0)
     return
 end
 
 function LuauCompiler.SetCompileConstantNumber(self: LuauCompiler, constant: number, n: number)
-    self.WASM.luau_set_compile_constant_number(constant, n)
+    self.Helper.WasmClosureCall(self.WASM.luau_set_compile_constant_number, constant, n)
     return
 end
 
 function LuauCompiler.SetCompileConstantVector(self: LuauCompiler, constant: number, x: number, y: number, z: number, w: number)
-    self.WASM.luau_set_compile_constant_vector(constant, SpiderRuntime.into_bits_f32(x), SpiderRuntime.into_bits_f32(y), SpiderRuntime.into_bits_f32(z), SpiderRuntime.into_bits_f32(w))
+    self.Helper.WasmClosureCall(self.WASM.luau_set_compile_constant_vector, constant, SpiderRuntime.into_bits_f32(x), SpiderRuntime.into_bits_f32(y), SpiderRuntime.into_bits_f32(z), SpiderRuntime.into_bits_f32(w))
     return
 end
 
 function LuauCompiler.SetCompileConstantVectord(self: LuauCompiler, constant: number, x: number, y: number, z: number, w: number)
-    self.WASM.luau_set_compile_constant_vectord(constant, x, y, z, w)
+    self.Helper.WasmClosureCall(self.WASM.luau_set_compile_constant_vectord, constant, x, y, z, w)
     return
 end
 
 function LuauCompiler.SetCompileConstantString(self: LuauCompiler, constant: number, s: string)
     local sPtr = self.Helper.CreateString(s)
     table.insert(self.ConstantStrings, sPtr)
-    self.WASM.luau_set_compile_constant_string(constant, sPtr, #s)
+    self.Helper.WasmClosureCall(self.WASM.luau_set_compile_constant_string, constant, sPtr, #s)
     return
 end
 
 return {
     new = function(): LuauCompiler
-        local importOk: boolean, init: (any) -> (WasmModule.WasmModule) = pcall(require, "./Modules/CompilerModule")
+        local importOk: boolean, init: WasmModule.Init = pcall(require, "./Modules/CompilerModule")
         assert(importOk, `failed to import webassembly module: {init}`)
 
-        --// import table proxy
-        --// since we can't access memory before init, we have to
-        --// proxy them (init has assertions for checking missing imports)
-        local importTable: {[string]: (...any) -> (...any)}
-        local proxyTable  = setmetatable({}, { __index = function(_, n: string) return function(...) assert(importTable[n], `BUG: import '{n}' does not exist`); return importTable[n](...) end end })
-        local module = init({ env = proxyTable, wasi_snapshot_preview1 = proxyTable })
-
-        --// initialize our stuff
-        local helper = HelperInit(module)
-        importTable  = ImportTableInit(module, helper)
+        local module, helper, importTable = ImportTableInit(init)
 
         return setmetatable({
-            ConstantStrings = {},
-            WASM        = module,
-            Memory      = module.memory[1],
-            ImportTable = importTable,
-            Helper      = helper,
+            IndirectFunctions = IFTHelper.new(module),
+            ConstantStrings   = {},
+            WASM              = module,
+            Memory            = (module.memory[1] :: {buffer})[1],
+            ImportTable       = importTable,
+            Helper            = helper,
         }, LuauCompiler)
     end
 }

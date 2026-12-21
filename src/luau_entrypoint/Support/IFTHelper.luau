@@ -4,85 +4,61 @@ local WasmModuleType = require("./WasmModuleType")
 local IFTHelper = {}
 IFTHelper.__index = IFTHelper
 
-type AnyFunction = (...any) -> (...any)
+type Closure = WasmModuleType.Closure
+type AnyFunction = (...any) -> ...any
 export type IFTHelper = typeof(setmetatable({} :: {
-    Module:            WasmModuleType.WasmModule,
-    IFT:               { [number]: AnyFunction },
-    WrappedFunctions:  typeof(setmetatable({} :: { [AnyFunction]: AnyFunction }, { __mode = "kv" })), --// [wrapped]: original
-    InsertedFunctions: typeof(setmetatable({} :: { AnyFunction }, { __mode = "v" })), --// [ift idx]: function
+    Module: WasmModuleType.WasmModule,
+    IFT: WasmModuleType.FunctionTable,
+    FirstCallback: number,
 }, IFTHelper))
 
-function IFTHelper.InsertFunction(self: IFTHelper, f: AnyFunction): number
-    local idx = #self.IFT + 1
-    self.IFT[idx] = f
-    self.InsertedFunctions[idx] = f
-    return idx
+local function dispatch(closure: Closure, ...)
+    return closure[2](...)
 end
 
-function IFTHelper.InsertWrappedFunction(self: IFTHelper, f: AnyFunction, original: AnyFunction): number
-    self.WrappedFunctions[f] = original
-    return self:InsertFunction(f)
+local function dispatchVM(closure: Closure, _state: number, ...)
+    return closure[2](closure[3], ...)
 end
 
-function IFTHelper.GetOrInsertFunction(self: IFTHelper, f: AnyFunction | number): number
-    if (typeof(f) == "number") then return f end
-    local found = self:GetIndexFromFunction(f)
-    return if (found) then found else self:InsertFunction(f)
+function IFTHelper.InsertFunction<A..., R...>(self: IFTHelper, fn: ((A...) -> R...), vm: { State: number }?): number
+    local ift = self.IFT
+    local index = ift.minimum
+    ift[index] = { if vm then dispatchVM else dispatch, fn, vm }
+    ift.minimum = index + 1
+    ift.maximum = math.max(ift.maximum, ift.minimum)
+    return index
 end
 
-function IFTHelper.GetOrInsertWrappedFunction(self: IFTHelper, f: AnyFunction, original: AnyFunction | number): number
-    if (typeof(original) == "number") then return original end
-    local found = self:GetIndexFromFunction(original)
-    return if (found) then found else self:InsertWrappedFunction(f, original)
-end
-
-function IFTHelper.GetIndexFromFunction(self: IFTHelper, f: AnyFunction, ignoreWrap: boolean?): number?
-    if (ignoreWrap) then
-        for idx, fn in pairs(self.InsertedFunctions) do
-            if (fn == f) then
-                return idx
-            end
+function IFTHelper.GetIndexFromFunction<A..., R...>(self: IFTHelper, fn: ((A...) -> R...), vm: { State: number }?): number?
+    for index = self.FirstCallback, self.IFT.minimum - 1 do
+        local closure = self.IFT[index]
+        if closure[2] == fn and closure[3] == vm then
+            return index
         end
     end
-
-    --// if this is was wrapped and were given the original,
-    --// find the wrapped function
-    for wrapped, original in pairs(self.WrappedFunctions) do
-        if (original == f) then
-            f = wrapped
-        end
-    end
-
-    --// find it
-    for idx, fn in pairs(self.InsertedFunctions) do
-        if (fn == f) then
-            return idx
-        end
-    end
-
     return nil
 end
 
-function IFTHelper.GetFunctionFromIndex(self: IFTHelper, idx: number, ignoreWrap: boolean?): AnyFunction?
-    local found = self.InsertedFunctions[idx] :: AnyFunction
-    if (not ignoreWrap) then
-        for wrapped, original in pairs(self.WrappedFunctions) do
-            if (wrapped == found) then
-                found = original
-                break
-            end
-        end
+function IFTHelper.GetOrInsertFunction<A..., R...>(self: IFTHelper, fn: ((A...) -> R...) | number, vm: { State: number }?): number
+    if typeof(fn) == "number" then return fn end
+    return self:GetIndexFromFunction(fn, vm) or self:InsertFunction(fn, vm)
+end
+
+function IFTHelper.GetFunctionFromIndex(self: IFTHelper, index: number): AnyFunction?
+    local closure = self.IFT[index]
+    if closure and (closure[1] == dispatch or closure[1] == dispatchVM) then
+        return closure[2]
     end
-    return found
+    return nil
 end
 
 return {
     new = function(module: WasmModuleType.WasmModule): IFTHelper
+        local ift = module.__indirect_function_table
         return setmetatable({
-            Module            = module,
-            IFT               = module.__indirect_function_table :: any,
-            WrappedFunctions  = setmetatable({}, { __mode = "kv" }),
-            InsertedFunctions = setmetatable({}, { __mode = "v" }),
+            Module = module,
+            IFT = ift,
+            FirstCallback = ift.minimum,
         }, IFTHelper)
     end
 }
