@@ -3,3 +3,5 @@ output/*
 src/luau_entrypoint/Modules/*
 *.rbxm
 run.luau
+.projectmem
+.codegraph

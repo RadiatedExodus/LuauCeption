@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.10)
 project(Luau.LuauCeption LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 
+# as of latest emscripten at the time of writing this we need
+# these for Luau to successfully build
+string(APPEND CMAKE_CXX_FLAGS " -include stdlib.h -include cstdlib -include errno.h")
+
 # luau configuration
 option(LUAU_BUILD_CLI "Build CLI" OFF)
 option(LUAU_BUILD_TESTS "Build tests" OFF)
