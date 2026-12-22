@@ -53,8 +53,10 @@ test.suite("VM.Libraries", function(suite)
         check.eq(vm:ToString(-1), "hello " .. string.rep("x", 2000))
     end)
 
-    --// the binding forwards its arguments directly, wasm expects one pointer to them
     suite:case("PushFStringL formats its arguments", function(check)
-        check.eq(LuauVM.new():PushFStringL("value %d", 5), "value 5")
+        local vm = LuauVM.new()
+        check.eq(vm:PushFStringL("plain 100%%"), "plain 100%")
+        check.eq(vm:PushFStringL("value %d", 5), "value 5")
+        check.eq(vm:PushFStringL("%s|%d|%.2f|%5s|%*d|%x|%g", "text", -5, 1.5, "ab", 4, 7, 255, 0.25), "text|-5|1.50|   ab|   7|ff|0.25")
     end)
 end)

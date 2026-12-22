@@ -1,14 +1,17 @@
 --!strict
 local WasmModuleType = require("./WasmModuleType")
 
---// Spider can return internal state after the call result
-local function WasmClosureCall(closure: WasmModuleType.Closure, ...: any): any
-    return (closure[1](closure, ...))
-end
-
 return function(module: WasmModuleType.WasmModule)
     local memory = (module.memory[1] :: {buffer})[1]
     local malloc, free, strlen = module.malloc, module.free, module.strlen
+    
+    local function WasmClosureCall(closure: WasmModuleType.Closure, ...: any): any
+        return (closure[1](closure, ...)) --// Spider can return internal state after the call result
+    end
+
+    local function ToSigned(value: number): number
+        return if value >= 0x80000000 then value - 0x100000000 else value
+    end
 
     local function CreateString(str: string): number
         local strPtr = WasmClosureCall(malloc, #str + 1)
@@ -40,6 +43,52 @@ return function(module: WasmModuleType.WasmModule)
         buffer.writef32(memory, arrayPtr + 4, array[2])
         buffer.writef32(memory, arrayPtr + 8, array[3])
         return arrayPtr
+    end
+
+    --// packs the arguments of a printf style format, C receives variadic arguments as a pointer to them
+    local function CreateVariadicArguments(fmt: string, ...: any): (number, () -> ())
+        local arguments = { ... }
+        local argsPtr   = WasmClosureCall(malloc, #arguments * 8 + 8)
+        local strings   = {} :: { number }
+        local index     = 0
+        local offset    = 0
+
+        local function writeInteger(value: any)
+            if typeof(value) == "string" then
+                value = CreateString(value)
+                table.insert(strings, value)
+            end
+            buffer.writei32(memory, argsPtr + offset, value)
+            offset += 4
+        end
+
+        local function nextArgument(): any
+            index += 1
+            return assert(arguments[index], `missing argument #{index} for format string`)
+        end
+
+        for flags, length, conversion in string.gmatch(fmt, "%%([%-+ #%d%.%*]*)([hljzt]*)(.)") do
+            if conversion == "%" then continue end
+            assert(length ~= "ll" and length ~= "j", "64-bit integer formats are not supported")
+            for _ in string.gmatch(flags, "%*") do
+                writeInteger(nextArgument())
+            end
+            if string.find(conversion :: string, "[aAeEfFgG]") then
+                offset = math.ceil(offset / 8) * 8
+                buffer.writef64(memory, argsPtr + offset, nextArgument())
+                offset += 8
+            else
+                writeInteger(nextArgument())
+            end
+        end
+
+        return argsPtr, function()
+            for _, strPtr in strings do
+                WasmClosureCall(free, strPtr)
+            end
+            WasmClosureCall(free, argsPtr)
+            return
+        end
     end
 
     local function CreateStub(ret: number, name: string): (...any) -> (number)
@@ -101,16 +150,18 @@ return function(module: WasmModuleType.WasmModule)
 end
 
     return {
-        WasmClosureCall        = WasmClosureCall,
-        CreateString           = CreateString,
-        CreateStringArray      = CreateStringArray,
-        CreateVectorFloatArray = CreateVectorFloatArray,
-        CreateStub             = CreateStub,
-        FreeStringArray        = FreeStringArray,
-        ReadString             = ReadString,
-        ReadStringArray        = ReadStringArray,
-        ReadVectorFloatArray   = ReadVectorFloatArray,
-        GetTaskLibrary         = GetTaskLibrary,
-        ExtractZone            = ExtractZone,
+        WasmClosureCall         = WasmClosureCall,
+        ToSigned                = ToSigned,
+        CreateString            = CreateString,
+        CreateStringArray       = CreateStringArray,
+        CreateVectorFloatArray  = CreateVectorFloatArray,
+        CreateVariadicArguments = CreateVariadicArguments,
+        CreateStub              = CreateStub,
+        FreeStringArray         = FreeStringArray,
+        ReadString              = ReadString,
+        ReadStringArray         = ReadStringArray,
+        ReadVectorFloatArray    = ReadVectorFloatArray,
+        GetTaskLibrary          = GetTaskLibrary,
+        ExtractZone             = ExtractZone,
     }
 end

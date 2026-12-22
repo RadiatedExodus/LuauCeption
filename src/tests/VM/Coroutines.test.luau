@@ -47,7 +47,6 @@ test.suite("VM.Coroutines", function(suite)
         check.eq(thread:ToNumber(-1), 5)
     end)
 
-    --// dispatchVM (Support/IFTHelper) passes the VM which pushed the function and ignores the calling lua_State
     suite:case("host functions receive the calling thread", function(check)
         local vm = Harness.NewVM()
         local count
@@ -59,6 +58,17 @@ test.suite("VM.Coroutines", function(suite)
         Harness.Load(vm, "coroutine.wrap(function() count(1, 2, 3) end)()")
         vm:Call(0, 0)
         check.eq(count, 3)
+    end)
+
+    suite:case("host functions pushed on the main state can yield a thread", function(check)
+        local vm = Harness.NewVM()
+        vm:PushCFunction(function(self)
+            return self:Yield(self:GetTop())
+        end, "pause")
+        vm:SetGlobal("pause")
+        Harness.Load(vm, "local co = coroutine.wrap(function() return pause(1) + 1 end) return co(), co(41)")
+        vm:Call(0, 2)
+        check.eq({ vm:ToNumber(-2), vm:ToNumber(-1) }, { 1, 42 })
     end)
 
     suite:case("threads can be reset", function(check)
@@ -81,12 +91,15 @@ test.suite("VM.Coroutines", function(suite)
         check.that(vm:ToThread(-1) == child, "ToThread")
     end)
 
-    --// ToThread only searches the child threads which already have a LuauVM object
     suite:case("ToThread wraps threads created by Luau", function(check)
         local vm = Harness.NewVM()
         Harness.Load(vm, "return coroutine.create(function() end)")
         vm:Call(0, 1)
-        check.that(vm:ToThread(-1) ~= nil, "ToThread returned nil")
+        local thread = vm:ToThread(-1)
+        check.that(thread ~= nil, "ToThread returned nil")
+        check.that(vm:ToThread(-1) == thread, "ToThread returned another object")
+        vm:PushNil()
+        check.that(vm:ToThread(-1) == nil, "nil is not a thread")
     end)
 
     suite:case("ToThread finds the main thread", function(check)

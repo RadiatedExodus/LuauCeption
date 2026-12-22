@@ -150,7 +150,7 @@ test.suite("VM.Types", function(suite)
         check.eq({ vm:LOptionalVector(3, 1, 2, 3) }, { 1, 2, 3 })
     end)
 
-    --// wasm i32 results are unsigned in Luau and these bindings do not convert them back
+    --// wasm i32 results are unsigned in Luau and have to be converted back
     suite:case("Type is LUA_TNONE past the top", function(check)
         check.eq(LuauVM.new():Type(1), LuaTypes.LUA_TNONE)
     end)

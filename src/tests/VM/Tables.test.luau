@@ -49,13 +49,11 @@ test.suite("VM.Tables", function(suite)
         check.eq(vm:ToNumber(-1), 20)
     end)
 
-    --// the binding does not take or forward the index parameter of lua_rawseti
     suite:case("RawSetI writes array elements", function(check)
         local vm = LuauVM.new()
         vm:NewTable()
         vm:PushNumber(10)
-        local rawSetI = vm.RawSetI :: any
-        rawSetI(vm, 1, 1)
+        vm:RawSetI(1, 1)
         vm:RawGetI(1, 1)
         check.eq(vm:ToNumber(-1), 10)
     end)
@@ -86,7 +84,6 @@ test.suite("VM.Tables", function(suite)
         check.eq(vm:GetTop(), 1)
     end)
 
-    --// wasm i32 results are unsigned in Luau and the binding does not convert them back
     suite:case("RawIter ends with -1", function(check)
         local vm = LuauVM.new()
         vm:NewTable()

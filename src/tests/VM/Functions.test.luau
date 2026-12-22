@@ -113,7 +113,7 @@ test.suite("VM.Functions", function(suite)
         check.eq(vm:ToNumber(-1), 42)
     end)
 
-    --// luaL_register reads entries until one without a name, the binding does not write that entry
+    --// luaL_register reads entries until one without a name
     suite:case("LRegister terminates its entries", function(check)
         local vm     = Harness.NewVM()
         local malloc = vm.WASM.malloc

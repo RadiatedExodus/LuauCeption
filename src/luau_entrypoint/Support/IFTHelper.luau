@@ -16,8 +16,9 @@ local function dispatch(closure: Closure, ...)
     return closure[2](...)
 end
 
-local function dispatchVM(closure: Closure, _state: number, ...)
-    return closure[2](closure[3], ...)
+--// the calling state can be another thread than the one which pushed the function
+local function dispatchVM(closure: Closure, state: number, ...)
+    return closure[2](closure[3]:FromState(state), ...)
 end
 
 function IFTHelper.InsertFunction<A..., R...>(self: IFTHelper, fn: ((A...) -> R...), vm: { State: number }?): number

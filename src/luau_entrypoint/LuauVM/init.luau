@@ -40,7 +40,7 @@ export type LuauVM = typeof(setmetatable({} :: {
     Helper:            typeof(HelperInit(nil :: any)),
     IndirectFunctions: IFTHelper.IFTHelper,
     State:             number,
-    ChildStateVMs:     { LuauVM }?,
+    ChildStateVMs:     { [Pointer]: LuauVM }?, --// key state ptr = value wrapped state
     Parent:            LuauVM?,
 }, LuauVM))
 
@@ -61,7 +61,7 @@ function LuauVM.Close(self: LuauVM)
 
     if (self.Parent) then
         self.Parent.State = 0
-        for _, vm in self.Parent.ChildStateVMs :: { LuauVM } do
+        for _, vm in self.Parent.ChildStateVMs :: { [Pointer]: LuauVM } do
             vm.State = 0
         end
     elseif (self.ChildStateVMs) then
@@ -74,30 +74,34 @@ function LuauVM.Close(self: LuauVM)
     return
 end
 
-function LuauVM.NewThread(self: LuauVM): LuauVM
-    local state: number = self.Helper.WasmClosureCall(self.WASM.lua_newthread, self.State)
-    local mainVM: LuauVM = self
+function LuauVM.FromState(self: LuauVM, state: Pointer): LuauVM
+    if (self.State == state) then return self end
 
-    --// find main vm
-    --// incase this was called from a newthread state
-    --// which the parent would still be the original vm
-    while (mainVM.Parent) do
-        mainVM = mainVM.Parent
+    local mainVM: LuauVM = self.Parent or self
+    if (mainVM.State == state) then return mainVM end
+
+    local children = mainVM.ChildStateVMs
+    assert(children, `BUG: fromstate - mainVM does not have ChildStateVMs`)
+
+    local vm = children[state]
+    if (not vm) then
+        vm = setmetatable({
+            WASM              = self.WASM,
+            Memory            = self.Memory,
+            ImportTable       = self.ImportTable,
+            Helper            = self.Helper,
+            IndirectFunctions = self.IndirectFunctions,
+            State             = state,
+            Parent            = mainVM,
+        }, LuauVM)
+        children[state] = vm
     end
-    assert(mainVM.ChildStateVMs, `BUG: newthread - mainVM does not have ChildStateVMs`)
+    
+    return vm
+end
 
-    local new = setmetatable({
-        WASM              = self.WASM,
-        Memory            = self.Memory,
-        ImportTable       = self.ImportTable,
-        Helper            = self.Helper,
-        IndirectFunctions = self.IndirectFunctions,
-        State             = state,
-        Parent            = mainVM,
-    }, LuauVM)
-    table.insert(mainVM.ChildStateVMs, new)
-
-    return new
+function LuauVM.NewThread(self: LuauVM): LuauVM
+    return self:FromState(self.Helper.WasmClosureCall(self.WASM.lua_newthread, self.State))
 end
 
 function LuauVM.MainThread(self: LuauVM): LuauVM
@@ -125,7 +129,7 @@ end
 
 --// Basic stack manipulation
 function LuauVM.AbsIndex(self: LuauVM, idx: number): number
-    return self.Helper.WasmClosureCall(self.WASM.lua_absindex, self.State, idx)
+    return self.Helper.ToSigned(self.Helper.WasmClosureCall(self.WASM.lua_absindex, self.State, idx))
 end
 
 function LuauVM.GetTop(self: LuauVM): number
@@ -196,7 +200,7 @@ function LuauVM.IsUserdata(self: LuauVM, idx: number): boolean
 end
 
 function LuauVM.Type(self: LuauVM, idx: number): number
-    return self.Helper.WasmClosureCall(self.WASM.lua_type, self.State, idx)
+    return self.Helper.ToSigned(self.Helper.WasmClosureCall(self.WASM.lua_type, self.State, idx))
 end
 
 function LuauVM.TypeName(self: LuauVM, tp: number): string
@@ -230,7 +234,7 @@ function LuauVM.ToIntegerX(self: LuauVM, idx: number): (boolean, number)
     local result    = self.Helper.WasmClosureCall(self.WASM.lua_tointegerx, self.State, idx, isNumPtr)
     local convertOk = buffer.readi32(self.Memory, isNumPtr) == 1
     self.Helper.WasmClosureCall(self.WASM.free, isNumPtr)
-    return convertOk, result
+    return convertOk, self.Helper.ToSigned(result)
 end
 
 function LuauVM.ToUnsignedX(self: LuauVM, idx: number): (boolean, number)
@@ -309,47 +313,16 @@ function LuauVM.ToUserdataTagged(self: LuauVM, idx: number, tag: number): Pointe
 end
 
 function LuauVM.UserdataTag(self: LuauVM, idx: number): number
-    return self.Helper.WasmClosureCall(self.WASM.lua_userdatatag, self.State, idx)
+    return self.Helper.ToSigned(self.Helper.WasmClosureCall(self.WASM.lua_userdatatag, self.State, idx))
 end
 
 function LuauVM.LightUserdataTag(self: LuauVM, idx: number): number
-    return self.Helper.WasmClosureCall(self.WASM.lua_lightuserdatatag, self.State, idx)
+    return self.Helper.ToSigned(self.Helper.WasmClosureCall(self.WASM.lua_lightuserdatatag, self.State, idx))
 end
 
-function LuauVM.ToThread(self: LuauVM, idx: number): LuauVM
-    local statePtr: number = self.Helper.WasmClosureCall(self.WASM.lua_tothread, self.State, idx)
-
-    --// find LuauVM object for this state
-    local foundVM: LuauVM
-    if (self.ChildStateVMs) then
-        for _, vm in self.ChildStateVMs do
-            if (vm.State == statePtr) then
-                foundVM = vm
-                break
-            end
-        end
-    elseif (self.Parent) then
-        for _, vm in self.Parent.ChildStateVMs :: { LuauVM } do
-            if (vm.State == statePtr) then
-                foundVM = vm
-                break
-            end
-        end
-    else --// assume theres no LuauVM yet so make a new one
-        local parentVM: LuauVM = (if (self.ChildStateVMs) then self else self.Parent) :: any
-        foundVM = setmetatable({
-            WASM              = self.WASM,
-            Memory            = self.Memory,
-            ImportTable       = self.ImportTable,
-            Helper            = self.Helper,
-            IndirectFunctions = self.IndirectFunctions,
-            State             = statePtr,
-            Parent            = parentVM,
-        }, LuauVM)
-        table.insert(parentVM.ChildStateVMs :: { LuauVM }, foundVM)
-    end
-
-    return foundVM
+function LuauVM.ToThread(self: LuauVM, idx: number): LuauVM?
+    local statePtr: Pointer = self.Helper.WasmClosureCall(self.WASM.lua_tothread, self.State, idx)
+    return if (statePtr == 0) then nil else self:FromState(statePtr)
 end
 
 function LuauVM.ToBuffer(self: LuauVM, idx: number): (Pointer, number)
@@ -411,9 +384,11 @@ function LuauVM.PushVFString(self: LuauVM, fmt: string, argp: Pointer): string
 end
 
 function LuauVM.PushFStringL(self: LuauVM, fmt: string, ...): string
+    local argsPtr, freeArgs = self.Helper.CreateVariadicArguments(fmt, ...)
     local fmtPtr = self.Helper.CreateString(fmt)
-    local result = self.Helper.WasmClosureCall(self.WASM.lua_pushfstringL, self.State, fmtPtr, ...)
+    local result = self.Helper.WasmClosureCall(self.WASM.lua_pushfstringL, self.State, fmtPtr, argsPtr)
     local length = self.Helper.WasmClosureCall(self.WASM.strlen, result)
+    freeArgs()
     self.Helper.WasmClosureCall(self.WASM.free, fmtPtr)
     return buffer.readstring(self.Memory, result, length)
 end
@@ -544,8 +519,8 @@ function LuauVM.RawSet(self: LuauVM, idx: number)
     return
 end
 
-function LuauVM.RawSetI(self: LuauVM, idx: number)
-    self.Helper.WasmClosureCall(self.WASM.lua_rawseti, self.State, idx)
+function LuauVM.RawSetI(self: LuauVM, idx: number, n: number)
+    self.Helper.WasmClosureCall(self.WASM.lua_rawseti, self.State, idx, n)
     return
 end
 
@@ -654,7 +629,7 @@ function LuauVM.Next(self: LuauVM, idx: number): number
 end
 
 function LuauVM.RawIter(self: LuauVM, idx: number, iter: number): number
-    return self.Helper.WasmClosureCall(self.WASM.lua_rawiter, self.State, idx, iter)
+    return self.Helper.ToSigned(self.Helper.WasmClosureCall(self.WASM.lua_rawiter, self.State, idx, iter))
 end
 
 function LuauVM.Concat(self: LuauVM, n: number)
@@ -736,8 +711,7 @@ function LuauVM.Ref(self: LuauVM, idx: number): number
 end
 
 function LuauVM.Unref(self: LuauVM, ref: number): number
-    local result = self.Helper.WasmClosureCall(self.WASM.lua_unref, self.State, ref)
-    return if result == 0xffffffff then LuaReferenceMacro.LUA_NOREF else result
+    return self.Helper.ToSigned(self.Helper.WasmClosureCall(self.WASM.lua_unref, self.State, ref))
 end
 
 --// Debug API
@@ -786,7 +760,7 @@ function LuauVM.SingleStep(self: LuauVM, enabled: boolean)
 end
 
 function LuauVM.Breakpoint(self: LuauVM, funcIndex: number, line: number, enabled: boolean): number
-    return self.Helper.WasmClosureCall(self.WASM.lua_breakpoint, self.State, funcIndex, line, if (enabled) then 1 else 0)
+    return self.Helper.ToSigned(self.Helper.WasmClosureCall(self.WASM.lua_breakpoint, self.State, funcIndex, line, if (enabled) then 1 else 0))
 end
 
 function LuauVM.GetCoverage(self: LuauVM, funcIndex: number, context: Pointer, callback: LuaCoverage | number)
@@ -955,10 +929,11 @@ function LuauVM.LRegister(self: LuauVM, libName: string, regName: string, regFun
     local regNamePtr = self.Helper.CreateString(regName)
     local regFuncIdx = self.IndirectFunctions:GetOrInsertFunction(regFunc, self)
 
-    --// reference: struct luaL_Reg (lualib.h)
-    local regPtr = self.Helper.WasmClosureCall(self.WASM.malloc, 8)
+    --// struct luaL_Reg (lualib.h)
+    local regPtr = self.Helper.WasmClosureCall(self.WASM.malloc, 16)
     buffer.writei32(self.Memory, regPtr,     regNamePtr) --// const char* name
     buffer.writei32(self.Memory, regPtr + 4, regFuncIdx) --// lua_CFunction func
+    buffer.fill(self.Memory, regPtr + 8, 0, 8)
 
     self.Helper.WasmClosureCall(self.WASM.luaL_register, self.State, libNamePtr, regPtr)
 
@@ -1029,11 +1004,11 @@ function LuauVM.LOptionalBoolean(self: LuauVM, nArg: number, def: boolean): bool
 end
 
 function LuauVM.LCheckInteger(self: LuauVM, numArg: number): number
-    return self.Helper.WasmClosureCall(self.WASM.luaL_checkinteger, self.State, numArg)
+    return self.Helper.ToSigned(self.Helper.WasmClosureCall(self.WASM.luaL_checkinteger, self.State, numArg))
 end
 
 function LuauVM.LOptionalInteger(self: LuauVM, nArg: number, def: number): number
-    return self.Helper.WasmClosureCall(self.WASM.luaL_optinteger, self.State, nArg, def)
+    return self.Helper.ToSigned(self.Helper.WasmClosureCall(self.WASM.luaL_optinteger, self.State, nArg, def))
 end
 
 function LuauVM.LCheckUnsigned(self: LuauVM, numArg: number): number
@@ -1100,8 +1075,9 @@ function LuauVM.LWhere(self: LuauVM, lvl: number)
 end
 
 function LuauVM.LErrorL(self: LuauVM, fmt: string, ...)
+    local argsPtr = self.Helper.CreateVariadicArguments(fmt, ...)
     local fmtPtr = self.Helper.CreateString(fmt)
-    self.Helper.WasmClosureCall(self.WASM.luaL_errorL, self.State, fmtPtr, ...)
+    self.Helper.WasmClosureCall(self.WASM.luaL_errorL, self.State, fmtPtr, argsPtr)
     --// no return because will error both host and wasm
 end
 
@@ -1323,7 +1299,8 @@ return {
             State             = statePtr,
             Parent            = parent
         }, LuauVM)
-        table.insert(parent.ChildStateVMs :: { LuauVM }, vm)
+        local children = parent.ChildStateVMs :: { [Pointer]: LuauVM }
+        children[statePtr] = vm
         return vm
     end,
 
