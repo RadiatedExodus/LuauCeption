@@ -19,8 +19,6 @@ local FAILURES = {
 }
 
 test.suite("VM.Errors", function(suite)
-    --// Spider evaluates the wasm `unreachable` that follows a noreturn call before the call itself,
-    --// so Luau errors trap in the host instead of unwinding to the protected call
     for _, failure in FAILURES do
         suite:case(`ProtectedCall catches {failure.name}`, function(check)
             local vm = Harness.NewVM()

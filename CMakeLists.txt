@@ -12,6 +12,14 @@ find_program(LUTE NAMES lute PATHS ENV PATH NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_P
 find_program(SPIDER_CLI NAMES spider-cli PATHS ENV PATH NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
 message(STATUS "Found Spider: ${SPIDER_CLI}")
 
+# spider bug involving traps that cause pcalls to fail
+# TODO: reminder to self to check spider to see if its fixed or not later in the future
+option(LUAUCEPTION_SPIDER_UNREACHABLE_WORKAROUND "Replace wasm unreachable instructions before running Spider" ON)
+if(LUAUCEPTION_SPIDER_UNREACHABLE_WORKAROUND)
+    find_program(WASM_DIS NAMES wasm-dis HINTS "${EMSCRIPTEN_ROOT_PATH}/../bin" NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    find_program(WASM_AS NAMES wasm-as HINTS "${EMSCRIPTEN_ROOT_PATH}/../bin" NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+endif()
+
 # get Luau version
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/extern/luau/.git/HEAD")
 execute_process(COMMAND "${GIT_EXECUTABLE}" describe --abbrev=0 --tags WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/extern/luau" OUTPUT_VARIABLE luau_tag OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
@@ -76,6 +84,9 @@ target_link_options(Luau.LuauCeption.Analysis PUBLIC ${LUAUCEPTION_LN_OPTS})
 # install
 install(CODE "
     set(SPIDER_CLI [[${SPIDER_CLI}]])
+    set(unreachable_workaround [[${LUAUCEPTION_SPIDER_UNREACHABLE_WORKAROUND}]])
+    set(WASM_DIS [[${WASM_DIS}]])
+    set(WASM_AS [[${WASM_AS}]])
     set(luau_tag [[${luau_tag}]])
     set(luau_commit [[${luau_commit}]])
     set(module_dir [[$<TARGET_FILE_DIR:Luau.LuauCeption.Compiler>]])
