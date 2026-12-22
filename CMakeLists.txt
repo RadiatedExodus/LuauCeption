@@ -32,7 +32,7 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT OR CMAKE_INSTALL_PREFIX STREQUAL 
 endif()
 message(STATUS "Install prefix: ${CMAKE_INSTALL_PREFIX}")
 
-# optimized compiler flags for both luau and us
+# compiler flags for both luau and us
 add_compile_options(-Os -flto)
 
 # luau configuration
