@@ -1,0 +1,66 @@
+name: Build and test
+
+on:
+  push:
+    branches: ["**"]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install emsdk
+        uses: emscripten-core/setup-emsdk@v16
+        with:
+          version: latest
+
+      - name: Find latest Spider commit
+        id: spider
+        run: |
+          commit=$(git ls-remote https://github.com/SovereignSatellite/Spider HEAD | cut -f1)
+          test -n "$commit"
+          echo "commit=$commit" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Cache Spider
+        id: spider-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/spider-cli
+          key: spider-${{ runner.os }}-${{ runner.arch }}-${{ steps.spider.outputs.commit }}
+
+      - name: Build Spider
+        if: steps.spider-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked --git https://github.com/SovereignSatellite/Spider --rev "${{ steps.spider.outputs.commit }}" spider-cli
+
+      - name: Install Lute
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/lute.zip" "https://github.com/luau-lang/lute/releases/latest/download/lute-linux-x86_64.zip"
+          unzip "$RUNNER_TEMP/lute.zip" -d "$RUNNER_TEMP/lute"
+          chmod +x "$RUNNER_TEMP/lute/lute"
+          echo "$RUNNER_TEMP/lute" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/lute/lute" --version
+
+      - name: Configure
+        run: emcmake cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LuauCeption
+          path: output/
+          if-no-files-found: error
