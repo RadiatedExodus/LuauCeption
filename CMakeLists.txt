@@ -6,8 +6,9 @@ set(CMAKE_CXX_STANDARD 17)
 # these for Luau to successfully build
 string(APPEND CMAKE_CXX_FLAGS " -include stdlib.h -include cstdlib -include errno.h")
 
-# spider and git
+# program deps
 find_package(Git REQUIRED)
+find_program(LUTE NAMES lute PATHS ENV PATH NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 find_program(SPIDER_CLI NAMES spider-cli PATHS ENV PATH NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
 message(STATUS "Found Spider: ${SPIDER_CLI}")
 
@@ -84,3 +85,21 @@ install(DIRECTORY src/luau_entrypoint/ DESTINATION . PATTERN "Modules" EXCLUDE)
 foreach(module Compiler VM Analysis)
     install(FILES "$<TARGET_FILE_DIR:Luau.LuauCeption.${module}>/${module}Module.luau" DESTINATION Modules)
 endforeach()
+
+# tests
+if(LUTE)
+    message(STATUS "Found Lute: ${LUTE}")
+    enable_testing()
+
+    # tests require the package from output/, so refresh it regardless of the install prefix
+    add_test(NAME Install COMMAND "${CMAKE_COMMAND}" --install "${CMAKE_CURRENT_BINARY_DIR}" --config $<CONFIG> --prefix "${CMAKE_CURRENT_SOURCE_DIR}/output")
+    set_tests_properties(Install PROPERTIES FIXTURES_SETUP Package)
+
+    file(GLOB_RECURSE test_files CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/src/tests" src/tests/*.test.luau)
+    foreach(test_file IN LISTS test_files)
+        string(REPLACE ".test.luau" "" test_name "${test_file}")
+        string(REPLACE "/" "." test_name "${test_name}")
+        add_test(NAME ${test_name} COMMAND "${LUTE}" test "src/tests/${test_file}" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(${test_name} PROPERTIES FIXTURES_REQUIRED Package TIMEOUT 300)
+    endforeach()
+endif()

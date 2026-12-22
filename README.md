@@ -5,6 +5,7 @@ Running Luau inside Luau. Inspired by [@Rerumu's LuauInLuau](https://gist.github
 ```
 emcmake cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build --config RelWithDebInfo
+ctest --test-dir build --output-on-failure
 cmake --install build --config RelWithDebInfo
 ```
 

@@ -1,0 +1,151 @@
+--!strict
+local test    = require("@std/test")
+local Harness = require("../Harness")
+local LuauVM  = require("../../../output/LuauVM")
+
+test.suite("VM.Functions", function(suite)
+    suite:case("arguments and multiple results", function(check)
+        local vm = Harness.NewVM()
+        Harness.Load(vm, "local a, b = ... return b, a, a + b")
+        vm:PushNumber(1)
+        vm:PushNumber(2)
+        check.eq(vm:ProtectedCall(2, -1), LuauVM.LuaStatus.LUA_OK)
+        check.eq(vm:GetTop(), 3)
+        check.eq({ vm:ToNumber(1), vm:ToNumber(2), vm:ToNumber(3) }, { 2, 1, 3 })
+    end)
+
+    suite:case("results are truncated and padded", function(check)
+        local vm = Harness.NewVM()
+        Harness.Load(vm, "return 1, 2")
+        vm:PushValue(1)
+        vm:Call(0, 1)
+        check.eq(vm:GetTop(), 2)
+        vm:Pop(1)
+        vm:Call(0, 3)
+        check.eq(vm:GetTop(), 3)
+        check.that(vm:IsTypeNil(3), "expected nil")
+    end)
+
+    suite:case("Load reports compile errors", function(check)
+        local vm = Harness.NewVM()
+        check.eq(vm:Load("\0:1: message", "=test"), false)
+        check.strContains(vm:ToString(-1), "message")
+    end)
+
+    suite:case("function kinds", function(check)
+        local vm = Harness.NewVM()
+        local function callback()
+            return 0
+        end
+        Harness.Load(vm, "")
+        vm:PushCFunction(callback, "callback")
+        check.that(vm:IsLFunction(1) and not vm:IsCFunction(1), "Luau function")
+        check.that(vm:IsCFunction(2) and not vm:IsLFunction(2), "host function")
+        check.that(vm:ToCFunction(2) == callback, "ToCFunction returned another function")
+    end)
+
+    suite:case("host functions receive arguments and return values", function(check)
+        local vm = Harness.NewVM()
+        vm:PushCFunction(function(self)
+            local count = self:GetTop()
+            self:PushString(self:ToString(1) .. self:ToString(2))
+            self:PushNumber(count)
+            return 2
+        end, "join")
+        vm:SetGlobal("join")
+        Harness.Load(vm, "local text, count = join('a', 'b', nil) return text .. count")
+        vm:Call(0, 1)
+        check.eq(vm:ToString(-1), "ab3")
+    end)
+
+    suite:case("host functions call back into Luau", function(check)
+        local vm = Harness.NewVM()
+        vm:PushCFunction(function(self)
+            self:PushValue(1)
+            self:PushNumber(self:ToNumber(2))
+            self:Call(1, 1)
+            return 1
+        end, "apply")
+        vm:SetGlobal("apply")
+        Harness.Load(vm, "return apply(function(x) return apply(function(y) return y * 2 end, x + 1) end, 20)")
+        vm:Call(0, 1)
+        check.eq(vm:ToNumber(-1), 42)
+    end)
+
+    suite:case("host closure upvalues", function(check)
+        local vm = Harness.NewVM()
+        vm:PushNumber(0)
+        vm:PushCClosure(function(self)
+            self:PushNumber(self:ToNumber(self:UpvalueIndex(1)) + 1)
+            self:PushValue(-1)
+            self:Replace(self:UpvalueIndex(1))
+            return 1
+        end, "counter", 1)
+        for expected = 1, 3 do
+            vm:PushValue(1)
+            vm:Call(0, 1)
+            check.eq(vm:ToNumber(-1), expected)
+            vm:Pop(1)
+        end
+        vm:GetUpvalue(1, 1)
+        check.eq(vm:ToNumber(-1), 3)
+    end)
+
+    suite:case("Luau closure upvalues can be written", function(check)
+        local vm = Harness.NewVM()
+        Harness.Load(vm, "local value = ... return function() value += 0 return value end")
+        vm:PushNumber(1)
+        vm:Call(1, 1)
+        vm:PushNumber(5)
+        vm:SetUpvalue(1, 1)
+        vm:Call(0, 1)
+        check.eq(vm:ToNumber(-1), 5)
+    end)
+
+    suite:case("LRegister creates a library", function(check)
+        local vm = Harness.NewVM()
+        vm:LRegister("host", "answer", function(self: LuauVM.LuauVM)
+            self:PushNumber(42)
+            return 1
+        end)
+        Harness.Load(vm, "return host.answer()")
+        vm:Call(0, 1)
+        check.eq(vm:ToNumber(-1), 42)
+    end)
+
+    --// luaL_register reads entries until one without a name, the binding does not write that entry
+    suite:case("LRegister terminates its entries", function(check)
+        local vm     = Harness.NewVM()
+        local malloc = vm.WASM.malloc
+        --// fresh allocations are not guaranteed to be zero
+        vm.WASM.malloc = { function(_, size: number)
+            local pointer = vm.Helper.WasmClosureCall(malloc, size + 16)
+            buffer.fill(vm.Memory, pointer, 0xFF, size + 16)
+            return pointer
+        end }
+        vm:LRegister("host", "answer", function()
+            return 0
+        end)
+        check.eq(vm:GetTop(), 1)
+    end)
+
+    suite:case("CProtectedCall passes its pointer", function(check)
+        local vm = LuauVM.new()
+        local received
+        local status = vm:CProtectedCall(function(self: LuauVM.LuauVM)
+            received = self:ToLightUserdata(1)
+            return 0
+        end, 0x1234)
+        check.eq(status, LuauVM.LuaStatus.LUA_OK)
+        check.eq(received, 0x1234)
+    end)
+
+    suite:case("LCallMeta calls the metamethod", function(check)
+        local vm = Harness.NewVM()
+        Harness.Load(vm, "return setmetatable({}, { __custom = function() return 'called' end })")
+        vm:Call(0, 1)
+        check.eq(vm:LCallMeta(1, "__custom"), true)
+        check.eq(vm:ToString(-1), "called")
+        check.eq(vm:LCallMeta(1, "__other"), false)
+    end)
+end)
