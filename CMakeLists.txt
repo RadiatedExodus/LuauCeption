@@ -32,6 +32,9 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT OR CMAKE_INSTALL_PREFIX STREQUAL 
 endif()
 message(STATUS "Install prefix: ${CMAKE_INSTALL_PREFIX}")
 
+# compiler flags for both luau and us
+add_compile_options(-Os -flto)
+
 # luau configuration
 option(LUAU_BUILD_CLI "Build CLI" OFF)
 option(LUAU_BUILD_TESTS "Build tests" OFF)
@@ -48,11 +51,9 @@ target_compile_definitions(Luau.Compiler PUBLIC LUA_USE_LONGJMP=1 LUA_VECTOR_SIZ
 target_compile_definitions(Luau.VM PUBLIC LUA_USE_LONGJMP=1 LUA_VECTOR_SIZE=3 LUA_API=${EMSCRIPTEN_EXPORT})
 target_compile_definitions(Luau.Analysis PUBLIC LUA_USE_LONGJMP=1 LUA_VECTOR_SIZE=3)
 
-# compiler and linker flags
-set(LUAUCEPTION_CC_OPTS)
-set(LUAUCEPTION_LN_OPTS)
-list(APPEND LUAUCEPTION_CC_OPTS -Oz -flto)
-list(APPEND LUAUCEPTION_LN_OPTS -Oz -flto -sINITIAL_MEMORY=67108864 -sEVAL_CTORS=2 -sEXPORTED_FUNCTIONS=['_strlen','_malloc','_free'] -sBINARYEN_EXTRA_PASSES='vacuum,simplify-locals,simplify-globals,optimize-instructions,optimize-stack-ir,fast-math,strip-dwarf,code-folding,duplicate-function-elimination,duplicate-import-elimination,rse,type-ssa')
+# linker flags
+# DECLARE_ASM_MODULE_EXPORTS and EXPORTED_RUNTIME_METHODS is still needed so pure Release works
+set(LUAUCEPTION_LN_OPTS -Os -flto -sINITIAL_MEMORY=67108864 -sEVAL_CTORS=2 -sEXPORTED_FUNCTIONS=['_strlen','_malloc','_free'] -sDECLARE_ASM_MODULE_EXPORTS=0 -sEXPORTED_RUNTIME_METHODS=['wasmTable'])
 
 # compiler
 add_executable(Luau.LuauCeption.Compiler)
@@ -60,7 +61,6 @@ target_sources(Luau.LuauCeption.Compiler PRIVATE src/glue/entrypoint_compiler.cp
 target_link_libraries(Luau.LuauCeption.Compiler PUBLIC Luau.Compiler)
 target_compile_features(Luau.LuauCeption.Compiler PUBLIC cxx_std_17)
 target_compile_definitions(Luau.LuauCeption.Compiler PUBLIC LUAUCEPTION_API=${EMSCRIPTEN_EXPORT})
-target_compile_options(Luau.LuauCeption.Compiler PUBLIC ${LUAUCEPTION_CC_OPTS})
 target_link_options(Luau.LuauCeption.Compiler PUBLIC ${LUAUCEPTION_LN_OPTS})
 
 # vm
@@ -69,7 +69,6 @@ target_sources(Luau.LuauCeption.VM PRIVATE src/glue/entrypoint_vm.cpp src/glue/f
 target_link_libraries(Luau.LuauCeption.VM PUBLIC Luau.Compiler Luau.VM)
 target_compile_features(Luau.LuauCeption.VM PUBLIC cxx_std_17)
 target_compile_definitions(Luau.LuauCeption.VM PUBLIC LUAUCEPTION_API=${EMSCRIPTEN_EXPORT})
-target_compile_options(Luau.LuauCeption.VM PUBLIC ${LUAUCEPTION_CC_OPTS})
 target_link_options(Luau.LuauCeption.VM PUBLIC ${LUAUCEPTION_LN_OPTS})
 
 # analysis
@@ -78,7 +77,6 @@ target_sources(Luau.LuauCeption.Analysis PRIVATE src/glue/entrypoint_analysis.cp
 target_link_libraries(Luau.LuauCeption.Analysis PUBLIC Luau.Analysis)
 target_compile_features(Luau.LuauCeption.Analysis PUBLIC cxx_std_17)
 target_compile_definitions(Luau.LuauCeption.Analysis PUBLIC LUAUCEPTION_API=${EMSCRIPTEN_EXPORT})
-target_compile_options(Luau.LuauCeption.Analysis PUBLIC ${LUAUCEPTION_CC_OPTS})
 target_link_options(Luau.LuauCeption.Analysis PUBLIC ${LUAUCEPTION_LN_OPTS})
 
 # install

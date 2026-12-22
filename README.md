@@ -3,10 +3,10 @@ Running Luau inside Luau. Inspired by [@Rerumu's LuauInLuau](https://gist.github
 
 ## Build
 ```
-emcmake cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build --config RelWithDebInfo
+emcmake cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
 ctest --test-dir build --output-on-failure
-cmake --install build --config RelWithDebInfo
+cmake --install build --config Release
 ```
 
 ## Special thanks

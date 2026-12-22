@@ -51,10 +51,10 @@ jobs:
           "$RUNNER_TEMP/lute/lute" --version
 
       - name: Configure
-        run: emcmake cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+        run: emcmake cmake -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --config Release --parallel
 
       - name: Test
         run: ctest --test-dir build --output-on-failure --no-tests=error
