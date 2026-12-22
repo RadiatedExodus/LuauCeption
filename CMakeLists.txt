@@ -1,10 +1,27 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.19)
 project(Luau.LuauCeption LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 
 # as of latest emscripten at the time of writing this we need
 # these for Luau to successfully build
 string(APPEND CMAKE_CXX_FLAGS " -include stdlib.h -include cstdlib -include errno.h")
+
+# spider and git
+find_package(Git REQUIRED)
+find_program(SPIDER_CLI NAMES spider-cli PATHS ENV PATH NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+message(STATUS "Found Spider: ${SPIDER_CLI}")
+
+# get Luau version
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/extern/luau/.git/HEAD")
+execute_process(COMMAND "${GIT_EXECUTABLE}" describe --abbrev=0 --tags WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/extern/luau" OUTPUT_VARIABLE luau_tag OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/extern/luau" OUTPUT_VARIABLE luau_commit OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+message(STATUS "Luau ${luau_tag} (${luau_commit})")
+
+# default install prefix
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT OR CMAKE_INSTALL_PREFIX STREQUAL EMSCRIPTEN_SYSROOT)
+    set(CMAKE_INSTALL_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/output" CACHE PATH "LuauCeption install directory" FORCE)
+endif()
+message(STATUS "Install prefix: ${CMAKE_INSTALL_PREFIX}")
 
 # luau configuration
 option(LUAU_BUILD_CLI "Build CLI" OFF)
@@ -54,3 +71,16 @@ target_compile_features(Luau.LuauCeption.Analysis PUBLIC cxx_std_17)
 target_compile_definitions(Luau.LuauCeption.Analysis PUBLIC LUAUCEPTION_API=${EMSCRIPTEN_EXPORT})
 target_compile_options(Luau.LuauCeption.Analysis PUBLIC ${LUAUCEPTION_CC_OPTS})
 target_link_options(Luau.LuauCeption.Analysis PUBLIC ${LUAUCEPTION_LN_OPTS})
+
+# install
+install(CODE "
+    set(SPIDER_CLI [[${SPIDER_CLI}]])
+    set(luau_tag [[${luau_tag}]])
+    set(luau_commit [[${luau_commit}]])
+    set(module_dir [[$<TARGET_FILE_DIR:Luau.LuauCeption.Compiler>]])
+")
+install(SCRIPT cmake/CompileModule.cmake)
+install(DIRECTORY src/luau_entrypoint/ DESTINATION . PATTERN "Modules" EXCLUDE)
+foreach(module Compiler VM Analysis)
+    install(FILES "$<TARGET_FILE_DIR:Luau.LuauCeption.${module}>/${module}Module.luau" DESTINATION Modules)
+endforeach()

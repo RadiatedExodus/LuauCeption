@@ -5,7 +5,6 @@
 	"globals": ["task"],
 	"aliases": {
 		"lune": "~/.lune/.typedefs/0.10.4/",
-		"argparse": "./extern/argparse/src/",
 		"frktest": "./extern/frktest/src/"
 	}
 }
