@@ -38,6 +38,16 @@ test.suite("Compiler", function(suite)
         check.eq(execute(compiler:Compile(SOURCE)), "42")
     end)
 
+    for name, source in {
+        ["nested parentheses"] = `return {string.rep("(", 1500)}1{string.rep(")", 1500)}`,
+        ["nested tables"]      = `return {string.rep("{", 300)}{string.rep("}", 300)}`,
+    } do
+        suite:case(`reports code that is too complex: {name}`, function(check)
+            check.eq(string.byte(compiler:Compile(source)), 0)
+            check.eq(execute(compiler:Compile(SOURCE)), "42")
+        end)
+    end
+
     suite:case("is deterministic", function(check)
         local first = compiler:Compile(SOURCE)
         check.eq(compiler:Compile(SOURCE), first)

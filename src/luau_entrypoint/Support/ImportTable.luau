@@ -6,20 +6,26 @@ local WasmModuleType = require("./WasmModuleType")
 local HelperInit = require("./Helper")
 
 return function(init: WasmModuleType.Init)
-    local module: WasmModuleType.WasmModule
-    local memory: buffer
-    local helper: typeof(HelperInit(nil :: any))
-    local task: typeof(helper.GetTaskLibrary())
-    local ljmp_sign = newproxy(false)
+    local module:   WasmModuleType.WasmModule
+    local memory:   buffer
+    local helper:   typeof(HelperInit(nil :: any))
+    local task:     typeof(helper.GetTaskLibrary())
+    
+    --// longjmp/c++ exception stuff
+    local cppError: string?
+    local ljmp_sign          = newproxy(false)
+    local exceptionLast      = 0
+    local exceptionCaught    = {} :: { ExceptionInfo.ExceptionInfo }
+    local uncaughtExceptions = 0
 
-    local function invoke_vii(_, index: number, ...)
+    local function invoke(_, index: number, ...): any
         local stackPtr = helper.WasmClosureCall(module.emscripten_stack_get_current)
-        local closure = module.__indirect_function_table[index]
-        local ok, err = pcall(helper.WasmClosureCall, closure, ...)
-        if ok then return end
+        local ok, err = pcall(helper.WasmClosureCall, module.__indirect_function_table[index], ...)
+        if ok then return err end
         helper.WasmClosureCall(module._emscripten_stack_restore, stackPtr)
-        if err ~= ljmp_sign then error(err, 0) end
+        if (err ~= ljmp_sign) and (err ~= cppError) then error(err, 0) end
         helper.WasmClosureCall(module.setThrew, 1, 0)
+        return 0
     end
 
     local fd_files           = { {}, {} } :: { { string } }
@@ -77,6 +83,16 @@ return function(init: WasmModuleType.Init)
         return 0
     end
 
+    local function environ_get(_): number
+        return 0
+    end
+
+    local function environ_sizes_get(_, countPtr: number, sizePtr: number): number
+        buffer.writeu32(memory, countPtr, 0)
+        buffer.writeu32(memory, sizePtr, 0)
+        return 0
+    end
+
     local function _mmap_js(_, len: number, prot: number, flags: number, fd: number, offset: number, allocated: number, addr: number): number
         return -52
     end
@@ -85,10 +101,89 @@ return function(init: WasmModuleType.Init)
         return 0
     end
 
+    local function throwException(info: ExceptionInfo.ExceptionInfo): never
+        exceptionLast = info:GetExceptionPtr()
+        cppError = `exception occured in c: {info:GetUndecoratedName(helper.ReadString)} ({exceptionLast})`
+        error(cppError, 0)
+    end
+
+    local function raiseException(info: ExceptionInfo.ExceptionInfo): never
+        uncaughtExceptions += 1
+        --// only exists in modules which can catch exceptions
+        if module.__cxa_increment_exception_refcount then
+            helper.WasmClosureCall(module.__cxa_increment_exception_refcount, info:GetExceptionPtr())
+        end
+        return throwException(info)
+    end
+
     local function __cxa_throw(_, ptr: number, type: number, destructor: number): never
         local info = ExceptionInfo.new(memory, ptr)
         info:Initialize(type, destructor)
-        error(`exception occured in c: {info:GetUndecoratedName(helper.ReadString)} ({ptr})`, 0)
+        return raiseException(info)
+    end
+
+    local function __cxa_rethrow(_): never
+        local info = assert(exceptionCaught[#exceptionCaught], "no exception to throw")
+        info:SetRethrown(true)
+        info:SetCaught(false)
+        return raiseException(info)
+    end
+
+    local function __cxa_rethrow_primary_exception(_, ptr: number)
+        if (ptr == 0) then return end
+        local info = ExceptionInfo.new(memory, ptr)
+        info:SetRethrown(true)
+        info:SetCaught(false)
+        raiseException(info)
+    end
+
+    local function __resumeException(_, ptr: number): never
+        return throwException(ExceptionInfo.new(memory, if exceptionLast ~= 0 then exceptionLast else ptr))
+    end
+
+    local function __cxa_begin_catch(_, ptr: number): number
+        local info = ExceptionInfo.new(memory, ptr)
+        if (not info:GetCaught()) then
+            info:SetCaught(true)
+            uncaughtExceptions -= 1
+        end
+        info:SetRethrown(false)
+        table.insert(exceptionCaught, info)
+        return helper.WasmClosureCall(module.__cxa_get_exception_ptr, ptr)
+    end
+
+    local function __cxa_end_catch(_)
+        helper.WasmClosureCall(module.setThrew, 0, 0)
+        local info = assert(table.remove(exceptionCaught), "no exception to end")
+        helper.WasmClosureCall(module.__cxa_decrement_exception_refcount, info:GetExceptionPtr())
+        exceptionLast = 0
+        return
+    end
+
+    local function __cxa_uncaught_exceptions(_): number
+        return uncaughtExceptions
+    end
+
+    local function llvm_eh_typeid_for(_, type: number): number
+        return type
+    end
+
+    local function findMatchingCatch(caughtTypes: { number }): number
+        local caughtType = 0
+        if exceptionLast ~= 0 then
+            local info = ExceptionInfo.new(memory, exceptionLast)
+            info:SetAdjustedPtr(exceptionLast)
+            caughtType = info:GetType()
+            for _, type in caughtTypes do
+                if (type == 0) or (type == caughtType) then break end
+                if (helper.WasmClosureCall(module.__cxa_can_catch, type, caughtType, info.Pointer + 16) ~= 0) then
+                    caughtType = type
+                    break
+                end
+            end
+        end
+        helper.WasmClosureCall(module._emscripten_tempret_set, caughtType)
+        return exceptionLast
     end
 
     local function _abort_js(_, reason: any): never
@@ -255,7 +350,6 @@ return function(init: WasmModuleType.Init)
     end
 
     local imports: WasmModuleType.Imports = {
-        invoke_vii = { invoke_vii },
         fd_close   = { fd_close },
         fd_read    = { fd_read },
         fd_seek    = { fd_seek },
@@ -263,9 +357,20 @@ return function(init: WasmModuleType.Init)
         _mmap_js   = { _mmap_js },
         _munmap_js = { _munmap_js },
 
-        __cxa_throw = { __cxa_throw },
-        _abort_js   = { _abort_js },
-        proc_exit   = { proc_exit },
+        environ_get       = { environ_get },
+        environ_sizes_get = { environ_sizes_get },
+
+        __cxa_throw                     = { __cxa_throw },
+        __cxa_rethrow                   = { __cxa_rethrow },
+        __cxa_rethrow_primary_exception = { __cxa_rethrow_primary_exception },
+        __cxa_begin_catch               = { __cxa_begin_catch },
+        __cxa_end_catch                 = { __cxa_end_catch },
+        __cxa_uncaught_exceptions       = { __cxa_uncaught_exceptions },
+        __resumeException               = { __resumeException },
+        llvm_eh_typeid_for              = { llvm_eh_typeid_for },
+
+        _abort_js = { _abort_js },
+        proc_exit = { proc_exit },
 
         _emscripten_throw_longjmp           = { _emscripten_throw_longjmp },
         _emscripten_runtime_keepalive_clear = { _emscripten_runtime_keepalive_clear },
@@ -280,9 +385,28 @@ return function(init: WasmModuleType.Init)
         clock_time_get = { clock_time_get },
     }
 
+    --// now in metatable to handle dynamic names automatically
+    setmetatable(imports :: any, {
+        __index = function(_, name: string): WasmModuleType.Closure?
+            if string.find(name, "^invoke_") then return { invoke } end
+
+            local count = tonumber(string.match(name, "^__cxa_find_matching_catch_(%d+)$"))
+            if (not count) then return nil end
+            
+            return { function(_, ...) return findMatchingCatch({ table.unpack({ ... }, 1, count - 2) }) end }
+        end
+    })
+
     module = init(imports)
     memory = (module.memory[1] :: {buffer})[1]
     helper = HelperInit(module)
     task = helper.GetTaskLibrary()
+
+    --// normally ctors is eliminated during linking optimization
+    --// so if it exists then it wasn't eliminated entirely for this module
+    if module.__wasm_call_ctors then
+        helper.WasmClosureCall(module.__wasm_call_ctors)
+    end
+
     return module, helper, imports
 end

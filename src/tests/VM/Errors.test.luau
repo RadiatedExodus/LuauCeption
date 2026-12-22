@@ -76,6 +76,18 @@ test.suite("VM.Errors", function(suite)
         check.strContains(vm:ToString(-1), "missing argument #1")
     end)
 
+    suite:case("nested host stack usage", function(check)
+        check.eq(Harness.Run([[
+            local function f(n) return if n == 0 then "done" else (("a"):gsub("a", function() return f(n - 1) end)) end
+            return f(150)
+        ]]), { "done" })
+
+        local vm = Harness.NewVM()
+        Harness.Load(vm, "local function f() return (('a'):gsub('a', f)) end return f()")
+        check.eq(vm:ProtectedCall(0, 0), LuaStatus.LUA_ERRRUN)
+        check.strContains(vm:ToString(-1), "stack overflow")
+    end)
+
     suite:case("pcall and xpcall pass results through", function(check)
         check.eq(Harness.Run("return pcall(function(...) return ... end, 1, 2)"), { "true", "1", "2" })
         check.eq(Harness.Run("return xpcall(function() return 1 end, function() return 2 end)"), { "true", "1" })

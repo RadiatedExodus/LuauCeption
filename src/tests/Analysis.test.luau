@@ -1,4 +1,5 @@
 --!strict
+local fs           = require("@std/fs")
 local test         = require("@std/test")
 local LuauAnalysis = require("../../output/LuauAnalysis")
 
@@ -77,6 +78,18 @@ for solver, newSolver in { ["old solver"] = false, ["new solver"] = true } :: { 
                 dep  = "local main = require(main) return { main = main }",
             })
             check.strContains(result, "Cyclic")
+        end)
+
+        suite:case("reports code that is too complex", function(check)
+            local analysis = create(newSolver, { main = `return {string.rep("(", 600)}1{string.rep(")", 600)}`, other = MISMATCH })
+            check.strContains(analysis:Check("main"), "too complex")
+            check.strContains(analysis:Check("other"), "string")
+            analysis:Destroy()
+        end)
+
+        suite:case("checks a large program", function(check)
+            local result = analyze({ main = fs.readFileToString("extern/luau/bench/tests/chess.lua") })
+            check.strContains(result, "Unknown global 'script'")
         end)
 
         suite:case("rechecks changed source after a reset", function(check)

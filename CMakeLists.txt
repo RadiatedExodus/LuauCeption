@@ -51,9 +51,16 @@ target_compile_definitions(Luau.Compiler PUBLIC LUA_USE_LONGJMP=1 LUA_VECTOR_SIZ
 target_compile_definitions(Luau.VM PUBLIC LUA_USE_LONGJMP=1 LUA_VECTOR_SIZE=3 LUA_API=${EMSCRIPTEN_EXPORT})
 target_compile_definitions(Luau.Analysis PUBLIC LUA_USE_LONGJMP=1 LUA_VECTOR_SIZE=3)
 
+# C++ exceptions need to be enabled for Compiler and Analysis as it turns out
+# they are also enabled in our targets respectively
+# (well because they don't support longjmp exceptions)
+foreach(library Common Ast Bytecode Compiler Config Analysis)
+    target_compile_options(Luau.${library} PRIVATE -fexceptions)
+endforeach()
+
 # linker flags
 # DECLARE_ASM_MODULE_EXPORTS and EXPORTED_RUNTIME_METHODS is still needed so pure Release works
-set(LUAUCEPTION_LN_OPTS -Os -flto -sINITIAL_MEMORY=67108864 -sEVAL_CTORS=2 -sEXPORTED_FUNCTIONS=['_strlen','_malloc','_free'] -sDECLARE_ASM_MODULE_EXPORTS=0 -sEXPORTED_RUNTIME_METHODS=['wasmTable'])
+set(LUAUCEPTION_LN_OPTS -Os -flto -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=1048576 -sEVAL_CTORS=2 -sEXPORTED_FUNCTIONS=['_strlen','_malloc','_free'] -sDECLARE_ASM_MODULE_EXPORTS=0 -sEXPORTED_RUNTIME_METHODS=['wasmTable'])
 
 # compiler
 add_executable(Luau.LuauCeption.Compiler)
@@ -61,7 +68,8 @@ target_sources(Luau.LuauCeption.Compiler PRIVATE src/glue/entrypoint_compiler.cp
 target_link_libraries(Luau.LuauCeption.Compiler PUBLIC Luau.Compiler)
 target_compile_features(Luau.LuauCeption.Compiler PUBLIC cxx_std_17)
 target_compile_definitions(Luau.LuauCeption.Compiler PUBLIC LUAUCEPTION_API=${EMSCRIPTEN_EXPORT})
-target_link_options(Luau.LuauCeption.Compiler PUBLIC ${LUAUCEPTION_LN_OPTS})
+target_compile_options(Luau.LuauCeption.Compiler PUBLIC -fexceptions)
+target_link_options(Luau.LuauCeption.Compiler PUBLIC ${LUAUCEPTION_LN_OPTS} -fexceptions)
 
 # vm
 add_executable(Luau.LuauCeption.VM)
@@ -77,7 +85,8 @@ target_sources(Luau.LuauCeption.Analysis PRIVATE src/glue/entrypoint_analysis.cp
 target_link_libraries(Luau.LuauCeption.Analysis PUBLIC Luau.Analysis)
 target_compile_features(Luau.LuauCeption.Analysis PUBLIC cxx_std_17)
 target_compile_definitions(Luau.LuauCeption.Analysis PUBLIC LUAUCEPTION_API=${EMSCRIPTEN_EXPORT})
-target_link_options(Luau.LuauCeption.Analysis PUBLIC ${LUAUCEPTION_LN_OPTS})
+target_compile_options(Luau.LuauCeption.Analysis PUBLIC -fexceptions)
+target_link_options(Luau.LuauCeption.Analysis PUBLIC ${LUAUCEPTION_LN_OPTS} -fexceptions)
 
 # install
 install(CODE "

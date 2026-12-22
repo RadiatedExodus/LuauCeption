@@ -7,22 +7,26 @@ export type ExceptionInfo = typeof(setmetatable({} :: {
     Pointer: number,
 }, ExceptionInfo))
 
+function ExceptionInfo.GetExceptionPtr(self: ExceptionInfo): number
+    return self.Pointer + 24
+end
+
 function ExceptionInfo.SetType(self: ExceptionInfo, type: number)
-    buffer.writeu32(self.Memory, bit32.rshift(self.Pointer + 4, 2), type)
+    buffer.writeu32(self.Memory, self.Pointer + 4, type)
     return
 end
 
 function ExceptionInfo.GetType(self: ExceptionInfo): number
-    return buffer.readu32(self.Memory, bit32.rshift(self.Pointer + 4, 2))
+    return buffer.readu32(self.Memory, self.Pointer + 4)
 end
 
 function ExceptionInfo.SetDestructor(self: ExceptionInfo, destructor: number)
-    buffer.writeu32(self.Memory, bit32.rshift(self.Pointer + 8, 2), destructor)
+    buffer.writeu32(self.Memory, self.Pointer + 8, destructor)
     return
 end
 
 function ExceptionInfo.GetDestructor(self: ExceptionInfo): number
-    return buffer.readu32(self.Memory, bit32.rshift(self.Pointer + 8, 2))
+    return buffer.readu32(self.Memory, self.Pointer + 8)
 end
 
 function ExceptionInfo.SetCaught(self: ExceptionInfo, caught: boolean)
@@ -51,16 +55,16 @@ function ExceptionInfo.Initialize(self: ExceptionInfo, type: number, destructor:
 end
 
 function ExceptionInfo.SetAdjustedPtr(self: ExceptionInfo, adjustedPtr: number)
-    buffer.writeu32(self.Memory, bit32.rshift(self.Pointer + 16, 2), adjustedPtr)
+    buffer.writeu32(self.Memory, self.Pointer + 16, adjustedPtr)
     return
 end
 
 function ExceptionInfo.GetAdjustedPtr(self: ExceptionInfo): number
-    return buffer.readu32(self.Memory, bit32.rshift(self.Pointer + 16, 2))
+    return buffer.readu32(self.Memory, self.Pointer + 16)
 end
 
 function ExceptionInfo.GetUndecoratedName(self: ExceptionInfo, readString: (number) -> string): string
-    local namePtr = buffer.readi32(self.Memory, self:GetType() + 4)
+    local namePtr = buffer.readu32(self.Memory, self:GetType() + 4)
     return readString(namePtr)
 end
 
